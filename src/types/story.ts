@@ -222,6 +222,8 @@ export interface ViStatusData {
   progressByChapter?: Record<string, ViChapterProgress>;
 }
 
+export type FactionId = 'foundation' | 'manus' | 'apeiron' | 'zeno' | 'civilian';
+
 export interface Speaker {
   id: string;
   name: string;
@@ -232,6 +234,7 @@ export interface Speaker {
   nameTw: string | null;
   nameVi: string | null;
   portraitUrl: string | null;
+  faction?: FactionId;
   color: string;
   lineCount: number;
   chapterCount: number;

@@ -76,9 +76,9 @@ export function HomeView({ index, speakers, viStatus, onNavigate }: HomeViewProp
   return (
     <div class="space-y-8 pb-16">
       {/* Hero Dossier Banner */}
-      <section class="surface-card brass-frame relative overflow-hidden rounded-2xl p-6 sm:p-8">
+      <section class="surface-card brass-frame relative overflow-hidden rounded-2xl p-4 sm:p-8">
         <div class="relative z-10 max-w-3xl">
-          <div class="font-mono-meta inline-flex items-center gap-2 rounded-full border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-3 py-1 text-[11px] font-medium text-[var(--accent-brass)]">
+          <div class="font-mono-meta inline-flex flex-wrap items-center gap-1.5 rounded-full border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-3 py-1 text-[10px] font-medium text-[var(--accent-brass)] sm:gap-2 sm:text-[11px]">
             <span>COMPENDIUM {index.version}</span>
             <span>·</span>
             <span>GLOBAL {index.baselines.global} / CN {index.baselines.cn}</span>

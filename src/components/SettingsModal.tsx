@@ -2,6 +2,7 @@ import { useEffect } from 'preact/hooks';
 import { useStore } from '@nanostores/preact';
 import {
   $isSettingsOpen,
+  $isSyncOpen,
   $settings,
   clearReadingProgress,
   LANG_LABELS,
@@ -33,7 +34,7 @@ export function SettingsModal() {
 
   return (
     <div
-      class="fixed inset-0 z-50 flex items-center justify-center p-4"
+      class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 safe-pb"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
@@ -43,7 +44,7 @@ export function SettingsModal() {
         onClick={() => $isSettingsOpen.set(false)}
       />
 
-      <div class="surface-card brass-frame relative z-10 w-full max-w-lg rounded-2xl p-6">
+      <div class="surface-card brass-frame relative z-10 w-full max-w-lg rounded-2xl p-4 sm:p-6">
         <div class="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3">
           <div>
             <h2 id="settings-modal-title" class="font-display text-2xl font-bold text-[var(--text-primary)]">
@@ -246,7 +247,17 @@ export function SettingsModal() {
         </div>
 
         <div class="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-4">
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                $isSettingsOpen.set(false);
+                $isSyncOpen.set(true);
+              }}
+              class="rounded-lg border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-brass)]"
+            >
+              Sync / Backup
+            </button>
             <button
               type="button"
               onClick={resetSettings}

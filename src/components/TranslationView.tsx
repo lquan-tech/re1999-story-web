@@ -370,13 +370,13 @@ export function TranslationView({ index, viStatus, variants, onNavigate }: Trans
         </div>
 
         <div class="mt-4 overflow-x-auto rounded-xl border border-[var(--border-hairline)]">
-          <table class="w-full border-collapse text-left text-xs">
+          <table class="w-full min-w-[540px] border-collapse text-left text-xs">
             <thead class="bg-[var(--bg-surface)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
               <tr>
-                <th class="border-b border-[var(--border-hairline)] px-3.5 py-2.5">English (EN)</th>
-                <th class="border-b border-[var(--border-hairline)] px-3.5 py-2.5">简体中文 (ZH-CN)</th>
-                <th class="border-b border-[var(--border-hairline)] px-3.5 py-2.5">Hán-Việt / Thuật ngữ VI</th>
-                <th class="border-b border-[var(--border-hairline)] px-3.5 py-2.5">Nhóm</th>
+                <th class="border-b border-[var(--border-hairline)] px-2.5 py-2.5 sm:px-3.5">English (EN)</th>
+                <th class="border-b border-[var(--border-hairline)] px-2.5 py-2.5 sm:px-3.5">简体中文 (ZH-CN)</th>
+                <th class="border-b border-[var(--border-hairline)] px-2.5 py-2.5 sm:px-3.5">Hán-Việt / Thuật ngữ VI</th>
+                <th class="border-b border-[var(--border-hairline)] px-2.5 py-2.5 sm:px-3.5">Nhóm</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[var(--border-hairline)]">
@@ -389,10 +389,10 @@ export function TranslationView({ index, viStatus, variants, onNavigate }: Trans
               ) : (
                 filteredGlossary.map((pair, idx) => (
                   <tr key={`${pair.en}-${pair.key}-${idx}`} class="hover:bg-[var(--bg-surface)]/60">
-                    <td class="px-3.5 py-2.5 font-semibold text-[var(--text-primary)]">{pair.en}</td>
-                    <td class="px-3.5 py-2.5 text-[var(--text-secondary)]">{pair.key}</td>
-                    <td class="px-3.5 py-2.5 font-medium text-[var(--accent-brass)]">{pair.hv}</td>
-                    <td class="px-3.5 py-2.5">
+                    <td class="px-2.5 py-2.5 font-semibold text-[var(--text-primary)] sm:px-3.5">{pair.en}</td>
+                    <td class="px-2.5 py-2.5 text-[var(--text-secondary)] sm:px-3.5">{pair.key}</td>
+                    <td class="px-2.5 py-2.5 font-medium text-[var(--accent-brass)] sm:px-3.5">{pair.hv}</td>
+                    <td class="px-2.5 py-2.5 sm:px-3.5">
                       <span class="font-mono-meta rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
                         {KIND_LABELS[pair.kind] || pair.kind}
                       </span>

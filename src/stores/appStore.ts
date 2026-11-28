@@ -21,6 +21,26 @@ export interface UserSettings {
 
 const SETTINGS_KEY = 're1999_settings_v1';
 const PROGRESS_KEY = 're1999_progress_v1';
+const SYNC_META_KEY = 're1999_sync_meta_v1';
+
+export interface SyncBundle {
+  v: number;
+  updatedAt: number;
+  settings: UserSettings;
+  progress: Record<string, { sceneId: string; updatedAt: number }>;
+}
+
+export interface SyncMeta {
+  syncCode: string;
+  autoSync: boolean;
+  lastSyncedAt: number | null;
+}
+
+const DEFAULT_SYNC_META: SyncMeta = {
+  syncCode: '',
+  autoSync: false,
+  lastSyncedAt: null,
+};
 
 const DEFAULT_SETTINGS: UserSettings = {
   lang: 'en',
@@ -56,8 +76,21 @@ function loadInitialProgress(): Record<string, { sceneId: string; updatedAt: num
 
 export const $settings = atom<UserSettings>(DEFAULT_SETTINGS);
 export const $progress = atom<Record<string, { sceneId: string; updatedAt: number }>>({});
+export const $syncMeta = atom<SyncMeta>(DEFAULT_SYNC_META);
 export const $isSettingsOpen = atom<boolean>(false);
+export const $isSyncOpen = atom<boolean>(false);
 export const $isSidebarOpen = atom<boolean>(false);
+export const $syncToast = atom<string | null>(null);
+
+function loadInitialSyncMeta(): SyncMeta {
+  if (typeof window === 'undefined') return DEFAULT_SYNC_META;
+  try {
+    const raw = localStorage.getItem(SYNC_META_KEY);
+    return raw ? { ...DEFAULT_SYNC_META, ...JSON.parse(raw) } : DEFAULT_SYNC_META;
+  } catch {
+    return DEFAULT_SYNC_META;
+  }
+}
 
 /** Hydrate persisted settings and reading progress after mount to avoid SSR hydration mismatches. */
 export function hydrateUserStores(): void {
@@ -66,6 +99,19 @@ export function hydrateUserStores(): void {
   $settings.set(loaded);
   document.documentElement.classList.toggle('dark', loaded.theme === 'dark');
   $progress.set(loadInitialProgress());
+  $syncMeta.set(loadInitialSyncMeta());
+}
+
+export function updateSyncMeta(partial: Partial<SyncMeta>): void {
+  const next = { ...$syncMeta.get(), ...partial };
+  $syncMeta.set(next);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(SYNC_META_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
 }
 
 function persistSettings(next: UserSettings): void {
@@ -89,6 +135,18 @@ export function resetSettings(): void {
   persistSettings(DEFAULT_SETTINGS);
 }
 
+let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleAutoSync(): void {
+  if (typeof window === 'undefined') return;
+  const meta = $syncMeta.get();
+  if (!meta.autoSync || !meta.syncCode.trim()) return;
+  if (autoSyncTimer) clearTimeout(autoSyncTimer);
+  autoSyncTimer = setTimeout(() => {
+    pushCloudSync(meta.syncCode).catch(() => {});
+  }, 1500);
+}
+
 export function saveReadingProgress(chapterId: string, sceneId: string): void {
   const prev = $progress.get();
   const next = {
@@ -103,6 +161,7 @@ export function saveReadingProgress(chapterId: string, sceneId: string): void {
       // ignore
     }
   }
+  scheduleAutoSync();
 }
 
 export function clearReadingProgress(): void {
@@ -114,6 +173,219 @@ export function clearReadingProgress(): void {
       // ignore
     }
   }
+}
+
+export function generateSyncCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return `R199-${suffix}`;
+}
+
+export function exportSyncBundle(): SyncBundle {
+  return {
+    v: 1,
+    updatedAt: Date.now(),
+    settings: $settings.get(),
+    progress: $progress.get(),
+  };
+}
+
+function normalizeSyncBundle(raw: unknown): SyncBundle | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+
+  // Compact wire format: { v: 1, t, s: [lang, subLang, theme, mcName, mcGender, nv, rm, fs], p: { cid: [sid, ts] } }
+  if (Array.isArray(obj.s) && obj.s.length >= 8) {
+    const s = obj.s as unknown[];
+    const settings: UserSettings = {
+      ...DEFAULT_SETTINGS,
+      lang: (s[0] as LangCode) || DEFAULT_SETTINGS.lang,
+      subLang: (s[1] as SubLangMode) || DEFAULT_SETTINGS.subLang,
+      theme: (s[2] as ThemeMode) || DEFAULT_SETTINGS.theme,
+      mcName: typeof s[3] === 'string' && s[3] ? s[3] : DEFAULT_SETTINGS.mcName,
+      mcGender: (s[4] as McGender) || DEFAULT_SETTINGS.mcGender,
+      nameVariantMode: (s[5] as NameVariantMode) || DEFAULT_SETTINGS.nameVariantMode,
+      readerMode: (s[6] as ReaderMode) || DEFAULT_SETTINGS.readerMode,
+      fontSize: (s[7] as FontSizeMode) || DEFAULT_SETTINGS.fontSize,
+    };
+    const progress: Record<string, { sceneId: string; updatedAt: number }> = {};
+    if (obj.p && typeof obj.p === 'object') {
+      for (const [cid, val] of Object.entries(obj.p as Record<string, unknown>)) {
+        if (Array.isArray(val) && typeof val[0] === 'string') {
+          progress[cid] = { sceneId: val[0], updatedAt: Number(val[1]) || Date.now() };
+        }
+      }
+    }
+    return {
+      v: Number(obj.v) || 1,
+      updatedAt: Number(obj.t) || Date.now(),
+      settings,
+      progress,
+    };
+  }
+
+  // Standard verbose format: { v, updatedAt, settings, progress }
+  const settingsObj = obj.settings && typeof obj.settings === 'object' ? (obj.settings as Partial<UserSettings>) : {};
+  const progressObj = obj.progress && typeof obj.progress === 'object' ? (obj.progress as Record<string, unknown>) : {};
+  if (!obj.settings && !obj.progress) return null;
+
+  const progress: Record<string, { sceneId: string; updatedAt: number }> = {};
+  for (const [cid, val] of Object.entries(progressObj)) {
+    if (val && typeof val === 'object' && typeof (val as { sceneId?: unknown }).sceneId === 'string') {
+      const entry = val as { sceneId: string; updatedAt?: number };
+      progress[cid] = {
+        sceneId: entry.sceneId,
+        updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
+      };
+    }
+  }
+
+  return {
+    v: Number(obj.v) || 1,
+    updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : Date.now(),
+    settings: { ...DEFAULT_SETTINGS, ...settingsObj },
+    progress,
+  };
+}
+
+export function applySyncBundle(
+  rawBundle: unknown,
+  mode: 'merge' | 'replace' = 'merge'
+): { chapterCount: number; resumePath: string | null } {
+  const bundle = normalizeSyncBundle(rawBundle);
+  if (!bundle) {
+    throw new Error('Dữ liệu đồng bộ không hợp lệ hoặc bị hỏng.');
+  }
+
+  const nextSettings: UserSettings = { ...DEFAULT_SETTINGS, ...bundle.settings };
+  $settings.set(nextSettings);
+  persistSettings(nextSettings);
+
+  const curProgress = mode === 'merge' ? { ...$progress.get() } : {};
+  for (const [cid, incoming] of Object.entries(bundle.progress)) {
+    const existing = curProgress[cid];
+    if (!existing || incoming.updatedAt >= existing.updatedAt) {
+      curProgress[cid] = incoming;
+    }
+  }
+  $progress.set(curProgress);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(PROGRESS_KEY, JSON.stringify(curProgress));
+    } catch {
+      // ignore
+    }
+  }
+
+  const sortedEntries = Object.entries(curProgress).sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+  const top = sortedEntries[0];
+  const resumePath = top ? `/chapter/${encodeURIComponent(top[0])}?scene=${encodeURIComponent(top[1].sceneId)}` : null;
+
+  return {
+    chapterCount: Object.keys(curProgress).length,
+    resumePath,
+  };
+}
+
+export function encodeSyncPayloadToBase64(bundle: SyncBundle): string {
+  const s = bundle.settings;
+  const compactP: Record<string, [string, number]> = {};
+  for (const [cid, entry] of Object.entries(bundle.progress)) {
+    compactP[cid] = [entry.sceneId, entry.updatedAt];
+  }
+  const compact = {
+    v: 1,
+    t: bundle.updatedAt,
+    s: [s.lang, s.subLang, s.theme, s.mcName, s.mcGender, s.nameVariantMode, s.readerMode, s.fontSize],
+    p: compactP,
+  };
+  const jsonStr = JSON.stringify(compact);
+  const bytes = new TextEncoder().encode(jsonStr);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function decodeSyncPayloadFromBase64(encodedOrUrl: string): SyncBundle | null {
+  try {
+    let raw = encodedOrUrl.trim();
+    const hashMatch = raw.match(/#data=([A-Za-z0-9_-]+)/);
+    if (hashMatch) {
+      raw = hashMatch[1];
+    } else if (raw.startsWith('data=')) {
+      raw = raw.slice(5);
+    }
+    if (raw.startsWith('{')) {
+      return normalizeSyncBundle(JSON.parse(raw));
+    }
+    const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+    const binary = atob(b64 + pad);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const jsonStr = new TextDecoder().decode(bytes);
+    return normalizeSyncBundle(JSON.parse(jsonStr));
+  } catch {
+    return null;
+  }
+}
+
+export function handleUrlSyncHashIfPresent(): { restored: boolean; resumePath: string | null; chapterCount: number } {
+  if (typeof window === 'undefined') return { restored: false, resumePath: null, chapterCount: 0 };
+  const hash = window.location.hash || '';
+  if (!hash.startsWith('#data=')) {
+    return { restored: false, resumePath: null, chapterCount: 0 };
+  }
+  const decoded = decodeSyncPayloadFromBase64(hash);
+  if (!decoded) {
+    return { restored: false, resumePath: null, chapterCount: 0 };
+  }
+  const res = applySyncBundle(decoded, 'merge');
+  updateSyncMeta({ lastSyncedAt: Date.now() });
+  return { restored: true, resumePath: res.resumePath, chapterCount: res.chapterCount };
+}
+
+export async function pushCloudSync(customCode?: string): Promise<{ syncCode: string; savedAt: number }> {
+  const code = (customCode || $syncMeta.get().syncCode || generateSyncCode()).trim().toUpperCase();
+  const data = exportSyncBundle();
+  const res = await fetch('/api/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ syncCode: code, data }),
+  });
+  const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; syncCode?: string; savedAt?: number; error?: string };
+  if (!res.ok) {
+    throw new Error(payload.error || `Không thể đẩy đồng bộ (${res.status})`);
+  }
+  const savedAt = payload.savedAt || Date.now();
+  updateSyncMeta({ syncCode: payload.syncCode || code, lastSyncedAt: savedAt });
+  return { syncCode: payload.syncCode || code, savedAt };
+}
+
+export async function pullCloudSync(codeInput: string): Promise<{ syncCode: string; chapterCount: number; resumePath: string | null }> {
+  const code = codeInput.trim().toUpperCase();
+  if (!code) {
+    throw new Error('Vui lòng nhập mã đồng bộ.');
+  }
+  const res = await fetch(`/api/sync?code=${encodeURIComponent(code)}`);
+  const payload = (await res.json().catch(() => ({}))) as { data?: unknown; syncCode?: string; savedAt?: number; error?: string };
+  if (!res.ok || !payload.data) {
+    throw new Error(payload.error || `Không tìm thấy mã đồng bộ "${code}" (${res.status})`);
+  }
+  const result = applySyncBundle(payload.data, 'merge');
+  updateSyncMeta({ syncCode: payload.syncCode || code, lastSyncedAt: payload.savedAt || Date.now() });
+  return {
+    syncCode: payload.syncCode || code,
+    chapterCount: result.chapterCount,
+    resumePath: result.resumePath,
+  };
 }
 
 function escapeRegExp(s: string): string {

@@ -127,6 +127,10 @@ def validate(wiki_dir: Path) -> None:
         for k in ("name", "portraitUrl", "color"):
             assert_cond(k in spk, f"Speaker {sid} missing '{k}'")
         assert_cond(spk.get("lineCount", 0) > 0 and spk.get("chapterCount", 0) > 0, f"Speaker {sid} has zero lineCount/chapterCount")
+        purl = spk.get("portraitUrl")
+        if purl and isinstance(purl, str) and purl.startswith("/assets/"):
+            asset_file = wiki_dir.parent / "public" / purl.lstrip("/")
+            assert_cond(asset_file.exists(), f"Speaker {sid} points to missing local asset {asset_file}")
     assert_cond(len(variants.get("pairs", [])) > 0, "name_variants.json has no pairs")
 
     # Validate Phase 3 VI translations (301 complete + 101 partial + _status.json)

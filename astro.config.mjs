@@ -13,14 +13,68 @@ import tailwindcss from '@tailwindcss/vite';
  * @typedef {import('node:http').ServerResponse} ServerResponse
  */
 
+const localDevSyncStore = new Map();
+
 /**
- * Serves ./wiki-data/* locally and rewrites /chapter/:id and /speaker/:id
+ * Serves ./wiki-data/* locally, handles local mock /api/sync, and rewrites SPA routes
  * to their static shell pages during `astro dev` and `astro preview`
  * (mirroring Cloudflare Pages public/_redirects).
  * @returns {any}
  */
 function localDevPlugin() {
   const wikiDataDir = path.resolve(process.cwd(), 'wiki-data');
+
+  /** @param {ConnectServer} middlewares */
+  const attachSyncApi = (middlewares) => {
+    middlewares.use(
+      '/api/sync',
+      /** @param {IncomingMessage} req @param {ServerResponse} res */
+      (req, res) => {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        if (req.method === 'OPTIONS') {
+          res.statusCode = 204;
+          res.end();
+          return;
+        }
+        if (req.method === 'GET') {
+          const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+          const code = (parsedUrl.searchParams.get('code') || '').trim().toUpperCase();
+          const entry = localDevSyncStore.get(code);
+          if (!entry) {
+            res.statusCode = 404;
+            res.end(JSON.stringify({ error: `Sync code "${code}" not found.` }));
+            return;
+          }
+          res.statusCode = 200;
+          res.end(JSON.stringify({ ok: true, ...entry }));
+          return;
+        }
+        if (req.method === 'POST') {
+          let body = '';
+          req.on('data', (chunk) => { body += chunk; });
+          req.on('end', () => {
+            try {
+              const parsed = JSON.parse(body || '{}');
+              const code = String(parsed.syncCode || '').trim().toUpperCase();
+              const savedAt = Date.now();
+              localDevSyncStore.set(code, { syncCode: code, data: parsed.data, savedAt });
+              res.statusCode = 200;
+              res.end(JSON.stringify({ ok: true, syncCode: code, savedAt }));
+            } catch {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: 'Invalid JSON.' }));
+            }
+          });
+          return;
+        }
+        res.statusCode = 405;
+        res.end(JSON.stringify({ error: 'Method not allowed' }));
+      }
+    );
+  };
 
   /** @param {ConnectServer} middlewares */
   const attachWiki = (middlewares) => {
@@ -45,6 +99,7 @@ function localDevPlugin() {
     name: 're1999-local-dev',
     /** @param {DevServer} server */
     configureServer(server) {
+      attachSyncApi(server.middlewares);
       attachWiki(server.middlewares);
       server.middlewares.use(
         /** @param {IncomingMessage} req @param {ServerResponse} _res @param {() => void} next */
@@ -58,6 +113,8 @@ function localDevPlugin() {
             req.url = `/speaker/${suffix}`;
           } else if (/^\/translation(\/.*)?$/.test(pathname)) {
             req.url = `/translation/${suffix}`;
+          } else if (/^\/sync(\/.*)?$/.test(pathname)) {
+            req.url = `/sync/${suffix}`;
           }
           next();
         }
@@ -65,6 +122,7 @@ function localDevPlugin() {
     },
     /** @param {DevServer} server */
     configurePreviewServer(server) {
+      attachSyncApi(server.middlewares);
       attachWiki(server.middlewares);
       const distDir = path.resolve(process.cwd(), 'dist');
       server.middlewares.use(
@@ -87,6 +145,13 @@ function localDevPlugin() {
             }
           } else if (/^\/translation(\/.*)?$/.test(pathname)) {
             const target = path.join(distDir, 'translation', 'index.html');
+            if (fs.existsSync(target)) {
+              res.setHeader('Content-Type', 'text/html; charset=utf-8');
+              fs.createReadStream(target).pipe(res);
+              return;
+            }
+          } else if (/^\/sync(\/.*)?$/.test(pathname)) {
+            const target = path.join(distDir, 'sync', 'index.html');
             if (fs.existsSync(target)) {
               res.setHeader('Content-Type', 'text/html; charset=utf-8');
               fs.createReadStream(target).pipe(res);

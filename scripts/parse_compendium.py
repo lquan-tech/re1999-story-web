@@ -1656,6 +1656,8 @@ def build_full_compendium(compendium_dir: Path, out_dir: Path) -> None:
     from vi_pipeline import import_all
     trans_dir = out_dir.parent / "translations" / "vi"
     import_all(out_dir, trans_dir)
+    from build_speaker_assets import build_speaker_assets
+    build_speaker_assets(out_dir, out_dir.parent / "public", force_icons=False)
 
 
 def resolve_default_compendium() -> Path | None:

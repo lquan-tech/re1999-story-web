@@ -488,8 +488,8 @@ export function Reader({ chapterId, index, speakers, variants, viStatus, onNavig
       )}
 
       {/* Controls Bar: Unit selector, Tabs, Bilingual Sub-line, Reader Mode */}
-      <div class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5">
-        <div class="flex min-w-[200px] flex-1 items-center gap-2">
+      <div class="mt-4 flex flex-col gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 md:flex-row md:flex-wrap md:items-center md:justify-between">
+        <div class="flex w-full min-w-0 flex-1 items-center gap-2 md:w-auto md:min-w-[220px]">
           <label htmlFor="unit-select" class="sr-only">
             Select story unit
           </label>
@@ -501,7 +501,7 @@ export function Reader({ chapterId, index, speakers, variants, viStatus, onNavig
               setActiveTab('read');
               goToScene(id, true);
             }}
-            class="min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)]"
+            class="min-h-[34px] w-full min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)]"
           >
             {unitRoots.map((u, idx) => (
               <option key={u.id} value={u.id}>
@@ -512,68 +512,72 @@ export function Reader({ chapterId, index, speakers, variants, viStatus, onNavig
           </select>
         </div>
 
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setActiveTab('read')}
-            class={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-              activeTab === 'read'
-                ? 'bg-[var(--accent-brass)] text-[#121110]'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
-            }`}
-          >
-            Story
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('cg')}
-            class={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-              activeTab === 'cg'
-                ? 'bg-[var(--accent-brass)] text-[#121110]'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
-            }`}
-          >
-            CG ({chapter.cgs.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('video')}
-            class={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-              activeTab === 'video'
-                ? 'bg-[var(--accent-brass)] text-[#121110]'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
-            }`}
-          >
-            Video
-          </button>
+        <div class="flex w-full flex-wrap items-center justify-between gap-1.5 md:w-auto md:justify-end">
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('read')}
+              class={`min-h-[34px] rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                activeTab === 'read'
+                  ? 'bg-[var(--accent-brass)] text-[#121110]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+              }`}
+            >
+              Story
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('cg')}
+              class={`min-h-[34px] rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                activeTab === 'cg'
+                  ? 'bg-[var(--accent-brass)] text-[#121110]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+              }`}
+            >
+              CG ({chapter.cgs.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('video')}
+              class={`min-h-[34px] rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                activeTab === 'video'
+                  ? 'bg-[var(--accent-brass)] text-[#121110]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+              }`}
+            >
+              Video
+            </button>
+          </div>
 
-          <label htmlFor="reader-sub-lang" class="sr-only">
-            Bilingual sub-line language
-          </label>
-          <select
-            id="reader-sub-lang"
-            value={settings.subLang}
-            onChange={(e) => updateSetting('subLang', (e.target as HTMLSelectElement).value as SubLangMode)}
-            title="Bilingual sub-line language"
-            class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)]"
-          >
-            {SUB_LANG_OPTIONS.map((code) => (
-              <option key={code} value={code}>
-                {code === 'off' ? 'Sub: Off' : `Sub: ${LANG_LABELS[code].short}`}
-              </option>
-            ))}
-          </select>
+          <div class="flex items-center gap-1.5">
+            <label htmlFor="reader-sub-lang" class="sr-only">
+              Bilingual sub-line language
+            </label>
+            <select
+              id="reader-sub-lang"
+              value={settings.subLang}
+              onChange={(e) => updateSetting('subLang', (e.target as HTMLSelectElement).value as SubLangMode)}
+              title="Bilingual sub-line language"
+              class="min-h-[34px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)]"
+            >
+              {SUB_LANG_OPTIONS.map((code) => (
+                <option key={code} value={code}>
+                  {code === 'off' ? 'Sub: Off' : `Sub: ${LANG_LABELS[code].short}`}
+                </option>
+              ))}
+            </select>
 
-          <button
-            type="button"
-            onClick={() =>
-              updateSetting('readerMode', settings.readerMode === 'interactive' ? 'full' : 'interactive')
-            }
-            title="Switch between Interactive Branching and Full Script view"
-            class="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)]"
-          >
-            {settings.readerMode === 'interactive' ? 'Interactive' : 'Full Script'}
-          </button>
+            <button
+              type="button"
+              onClick={() =>
+                updateSetting('readerMode', settings.readerMode === 'interactive' ? 'full' : 'interactive')
+              }
+              title="Switch between Interactive Branching and Full Script view"
+              class="inline-flex min-h-[34px] items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)]"
+            >
+              {settings.readerMode === 'interactive' ? 'Interactive' : 'Full Script'}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -820,13 +824,13 @@ export function Reader({ chapterId, index, speakers, variants, viStatus, onNavig
           )}
 
           {/* Unit & Chapter Footer Navigation */}
-          <footer class="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <div class="flex items-center gap-2">
+          <footer class="flex flex-col gap-2.5 pt-2 sm:flex-row sm:items-center sm:justify-between">
+            <div class="flex min-w-0 items-center gap-2">
               {prevUnit ? (
                 <button
                   type="button"
                   onClick={() => goToScene(prevUnit.id, true)}
-                  class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)]"
+                  class="max-w-full truncate rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)] sm:max-w-xs"
                 >
                   ← Prev Unit: {prevUnit.title}
                 </button>
@@ -843,12 +847,12 @@ export function Reader({ chapterId, index, speakers, variants, viStatus, onNavig
               )}
             </div>
 
-            <div class="flex items-center gap-2">
+            <div class="flex min-w-0 items-center justify-end gap-2">
               {nextUnit ? (
                 <button
                   type="button"
                   onClick={() => goToScene(nextUnit.id, true)}
-                  class="rounded-lg border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-brass)]"
+                  class="max-w-full truncate rounded-lg border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-brass)] sm:max-w-xs"
                 >
                   Next Unit: {nextUnit.title} →
                 </button>

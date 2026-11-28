@@ -9,6 +9,7 @@ import path from 'node:path';
 
 const distDir = path.resolve(process.cwd(), 'dist');
 const wikiDir = path.resolve(process.cwd(), 'wiki-data');
+const localSyncStore = new Map();
 
 const portArgIdx = process.argv.indexOf('--port');
 const port = portArgIdx !== -1 ? Number(process.argv[portArgIdx + 1]) || 4321 : 4321;
@@ -35,7 +36,70 @@ function sendFile(res, filePath, extraHeaders = {}) {
 }
 
 const server = http.createServer((req, res) => {
-  const pathname = decodeURIComponent((req.url || '/').split('?')[0]);
+  const fullUrl = req.url || '/';
+  const pathname = decodeURIComponent(fullUrl.split('?')[0]);
+
+  if (pathname === '/api/sync') {
+    const cors = {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    };
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cors);
+      res.end();
+      return;
+    }
+    if (req.method === 'GET') {
+      const parsedUrl = new URL(fullUrl, `http://127.0.0.1:${port}`);
+      const code = (parsedUrl.searchParams.get('code') || '').trim().toUpperCase();
+      if (!/^[A-Z0-9-]{4,24}$/.test(code)) {
+        res.writeHead(400, cors);
+        res.end(JSON.stringify({ error: 'Invalid sync code format.' }));
+        return;
+      }
+      const stored = localSyncStore.get(code);
+      if (!stored) {
+        res.writeHead(404, cors);
+        res.end(JSON.stringify({ error: `Sync code "${code}" not found.` }));
+        return;
+      }
+      res.writeHead(200, cors);
+      res.end(JSON.stringify({ ok: true, ...stored }));
+      return;
+    }
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(body || '{}');
+          const code = String(parsed.syncCode || '').trim().toUpperCase();
+          if (!/^[A-Z0-9-]{4,24}$/.test(code) || !parsed.data || typeof parsed.data !== 'object') {
+            res.writeHead(400, cors);
+            res.end(JSON.stringify({ error: 'Invalid syncCode or data.' }));
+            return;
+          }
+          if (localSyncStore.size >= 500) {
+            const oldestKey = localSyncStore.keys().next().value;
+            if (oldestKey) localSyncStore.delete(oldestKey);
+          }
+          const savedAt = Date.now();
+          localSyncStore.set(code, { syncCode: code, data: parsed.data, savedAt });
+          res.writeHead(200, cors);
+          res.end(JSON.stringify({ ok: true, syncCode: code, savedAt }));
+        } catch {
+          res.writeHead(400, cors);
+          res.end(JSON.stringify({ error: 'Malformed JSON body.' }));
+        }
+      });
+      return;
+    }
+  }
 
   if (pathname.startsWith('/wiki-data/')) {
     const rel = pathname.slice('/wiki-data/'.length);
@@ -57,6 +121,9 @@ const server = http.createServer((req, res) => {
   }
   if (/^\/translation(\/.*)?$/.test(pathname)) {
     return sendFile(res, path.join(distDir, 'translation', 'index.html'));
+  }
+  if (/^\/sync(\/.*)?$/.test(pathname)) {
+    return sendFile(res, path.join(distDir, 'sync', 'index.html'));
   }
 
   let candidate = path.resolve(distDir, pathname.replace(/^\/+/, ''));

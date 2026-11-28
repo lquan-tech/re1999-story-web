@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/preact';
 import {
   $isSettingsOpen,
   $isSidebarOpen,
+  $isSyncOpen,
   $settings,
   LANG_LABELS,
   updateSetting,
@@ -28,16 +29,16 @@ export function Navbar({ currentPath = '/', onNavigate, showSidebarToggle = true
   };
 
   return (
-    <header class="sticky top-0 z-40 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/92 backdrop-blur-md">
-      <div class="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-5">
-        <div class="flex items-center gap-2 sm:gap-3">
+    <header class="sticky top-0 z-40 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/92 backdrop-blur-md safe-pt safe-px">
+      <div class="mx-auto flex h-14 max-w-[1440px] 2xl:max-w-[1560px] items-center justify-between gap-1.5 px-2.5 sm:px-5">
+        <div class="flex min-w-0 items-center gap-1.5 sm:gap-3">
           {showSidebarToggle && (
             <button
               type="button"
               onClick={() => $isSidebarOpen.set(!sidebarOpen)}
               aria-label={sidebarOpen ? 'Close chapter explorer' : 'Open chapter explorer'}
               aria-expanded={sidebarOpen}
-              class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)] transition hover:border-[var(--accent-brass)] lg:hidden"
+              class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)] transition hover:border-[var(--accent-brass)] lg:hidden"
             >
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M4 6h16M4 12h16M4 18h16" stroke-linecap="round" />
@@ -48,26 +49,26 @@ export function Navbar({ currentPath = '/', onNavigate, showSidebarToggle = true
           <a
             href="/"
             onClick={(e) => handleLink(e, '/')}
-            class="group flex items-center gap-2.5 text-[var(--text-primary)] no-underline"
+            class="group flex shrink-0 items-center gap-2 text-[var(--text-primary)] no-underline sm:gap-2.5"
           >
-            <span class="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] font-display text-sm font-bold text-[var(--accent-brass)]">
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] font-display text-sm font-bold text-[var(--accent-brass)]">
               99
             </span>
             <span class="flex flex-col leading-tight">
-              <span class="font-display text-base font-bold tracking-wide sm:text-lg">
+              <span class="font-display whitespace-nowrap text-base font-bold tracking-wide sm:text-lg">
                 Reverse: 1999
               </span>
-              <span class="font-mono-meta hidden text-[10px] tracking-widest text-[var(--text-muted)] uppercase sm:block">
+              <span class="font-mono-meta hidden whitespace-nowrap text-[10px] tracking-widest text-[var(--text-muted)] uppercase xl:block">
                 Story Archive
               </span>
             </span>
           </a>
 
-          <nav aria-label="Primary navigation" class="ml-2 hidden items-center gap-1 md:flex">
+          <nav aria-label="Primary navigation" class="ml-2 hidden shrink-0 items-center gap-1 lg:flex">
             <a
               href="/"
               onClick={(e) => handleLink(e, '/')}
-              class={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+              class={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
                 currentPath === '/'
                   ? 'bg-[var(--accent-brass-soft)] text-[var(--accent-brass)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -78,7 +79,7 @@ export function Navbar({ currentPath = '/', onNavigate, showSidebarToggle = true
             <a
               href="/speaker/"
               onClick={(e) => handleLink(e, '/speaker/')}
-              class={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+              class={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
                 currentPath.startsWith('/speaker')
                   ? 'bg-[var(--accent-brass-soft)] text-[var(--accent-brass)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -89,7 +90,7 @@ export function Navbar({ currentPath = '/', onNavigate, showSidebarToggle = true
             <a
               href="/translation/"
               onClick={(e) => handleLink(e, '/translation/')}
-              class={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+              class={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
                 currentPath.startsWith('/translation')
                   ? 'bg-[var(--accent-brass-soft)] text-[var(--accent-brass)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -100,7 +101,7 @@ export function Navbar({ currentPath = '/', onNavigate, showSidebarToggle = true
           </nav>
         </div>
 
-        <div class="flex items-center gap-1.5 sm:gap-2">
+        <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {/* Language Switcher */}
           <div class="hidden items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5 sm:flex" role="group" aria-label="Story language">
             {LANG_ORDER.map((code) => {
@@ -146,7 +147,7 @@ export function Navbar({ currentPath = '/', onNavigate, showSidebarToggle = true
             onClick={() => updateSetting('nameVariantMode', settings.nameVariantMode === 'en' ? 'hv' : 'en')}
             title="Toggle proper noun display: Original EN vs Hán-Việt"
             aria-pressed={settings.nameVariantMode === 'hv'}
-            class={`hidden h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition md:inline-flex ${
+            class={`hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition lg:inline-flex ${
               settings.nameVariantMode === 'hv'
                 ? 'border-[var(--accent-brass)] bg-[var(--accent-brass-soft)] text-[var(--accent-brass)]'
                 : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-brass)]'
@@ -175,13 +176,30 @@ export function Navbar({ currentPath = '/', onNavigate, showSidebarToggle = true
             )}
           </button>
 
+          {/* Cross-Device Sync Trigger */}
+          <button
+            type="button"
+            onClick={() => $isSyncOpen.set(true)}
+            aria-label="Cross-device sync"
+            title="Đồng bộ tiến độ đọc (QR / Cloud Sync)"
+            class="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-brass)] hover:text-[var(--accent-brass)] sm:px-2.5"
+          >
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M3 3v5h5" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M16 16h5v5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="hidden sm:inline">Sync</span>
+          </button>
+
           {/* Settings Modal Trigger */}
           <button
             type="button"
             onClick={() => $isSettingsOpen.set(true)}
             aria-label="Open reader settings"
             title="Settings (MC Name, Gender, Reader Mode)"
-            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-brass)] hover:text-[var(--accent-brass)]"
+            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-brass)] hover:text-[var(--accent-brass)] sm:px-2.5"
           >
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="3" />
@@ -191,6 +209,59 @@ export function Navbar({ currentPath = '/', onNavigate, showSidebarToggle = true
           </button>
         </div>
       </div>
+
+      {/* Compact Mobile/Tablet Navigation Strip (360px - 1023px) */}
+      <nav
+        aria-label="Mobile navigation"
+        class="no-scrollbar flex items-center justify-between gap-1 overflow-x-auto border-t border-[var(--border-hairline)] px-2.5 py-1.5 lg:hidden"
+      >
+        <div class="flex items-center gap-1">
+          <a
+            href="/"
+            onClick={(e) => handleLink(e, '/')}
+            class={`shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+              currentPath === '/'
+                ? 'bg-[var(--accent-brass-soft)] text-[var(--accent-brass)]'
+                : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            Chapters
+          </a>
+          <a
+            href="/speaker/"
+            onClick={(e) => handleLink(e, '/speaker/')}
+            class={`shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+              currentPath.startsWith('/speaker')
+                ? 'bg-[var(--accent-brass-soft)] text-[var(--accent-brass)]'
+                : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            Speakers
+          </a>
+          <a
+            href="/translation/"
+            onClick={(e) => handleLink(e, '/translation/')}
+            class={`shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+              currentPath.startsWith('/translation')
+                ? 'bg-[var(--accent-brass-soft)] text-[var(--accent-brass)]'
+                : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            VI Progress
+          </a>
+        </div>
+        <button
+          type="button"
+          onClick={() => updateSetting('nameVariantMode', settings.nameVariantMode === 'en' ? 'hv' : 'en')}
+          class={`shrink-0 rounded-md border px-2 py-1 text-[11px] font-medium ${
+            settings.nameVariantMode === 'hv'
+              ? 'border-[var(--accent-brass)] bg-[var(--accent-brass-soft)] text-[var(--accent-brass)]'
+              : 'border-[var(--border-hairline)] text-[var(--text-muted)]'
+          }`}
+        >
+          {settings.nameVariantMode === 'hv' ? 'Hán-Việt' : 'EN Names'}
+        </button>
+      </nav>
     </header>
   );
 }

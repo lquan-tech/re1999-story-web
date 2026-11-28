@@ -5,3 +5,8 @@ pages_build_output_dir = "dist"
 [[r2_buckets]]
 binding = "WIKI_DATA"
 bucket_name = "re1999-wiki-data"
+
+# Bind SYNC_KV in Cloudflare Pages -> Settings -> Functions -> KV namespace bindings
+# [[kv_namespaces]]
+# binding = "SYNC_KV"
+# id = "<your-cloudflare-kv-namespace-id>"

@@ -4,7 +4,7 @@ import { flattenChapters, getLocalizedSpeakerName } from '../lib/dataClient';
 import { $settings } from '../stores/appStore';
 import type { Speaker, StoryIndex, ViStatusData } from '../types/story';
 import { ChapterCard } from './ChapterCard';
-import { SpeakerAvatar } from './SpeakerAvatar';
+import { FACTION_LABELS, SpeakerAvatar } from './SpeakerAvatar';
 
 interface SpeakerViewProps {
   speakerId?: string;
@@ -107,6 +107,11 @@ export function SpeakerView({ speakerId, index, speakers, viStatus, onNavigate }
               <span class="font-mono-meta rounded border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-2 py-0.5 text-[11px] text-[var(--accent-brass)]">
                 @{activeSpeaker.id}
               </span>
+              {activeSpeaker.faction && (
+                <span class="font-mono-meta rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                  {FACTION_LABELS[activeSpeaker.faction] || activeSpeaker.faction}
+                </span>
+              )}
               {activeSpeaker.isImportant && (
                 <span class="font-mono-meta rounded bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]">
                   Major Speaker

@@ -1,3 +1,4 @@
 /chapter/* /chapter/ 200
 /speaker/* /speaker/ 200
 /translation/* /translation/ 200
+/sync/* /sync/ 200

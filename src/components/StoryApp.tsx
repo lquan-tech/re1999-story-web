@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'preact/hooks';
+import { useStore } from '@nanostores/preact';
 import {
   fetchNameVariants,
   fetchSpeakers,
   fetchStoryIndex,
   fetchViStatus,
 } from '../lib/dataClient';
-import { hydrateUserStores } from '../stores/appStore';
+import {
+  $isSyncOpen,
+  $syncToast,
+  handleUrlSyncHashIfPresent,
+  hydrateUserStores,
+} from '../stores/appStore';
 import type { NameVariants, Speaker, StoryIndex, ViStatusData } from '../types/story';
 import { HomeView } from './HomeView';
 import { Navbar } from './Navbar';
@@ -13,10 +19,11 @@ import { Reader } from './Reader';
 import { SettingsModal } from './SettingsModal';
 import { Sidebar } from './Sidebar';
 import { SpeakerView } from './SpeakerView';
+import { SyncModal } from './SyncModal';
 import { TranslationView } from './TranslationView';
 
 interface RouteState {
-  kind: 'home' | 'chapter' | 'speaker' | 'translation';
+  kind: 'home' | 'chapter' | 'speaker' | 'translation' | 'sync';
   id?: string;
   path: string;
 }
@@ -45,14 +52,18 @@ function parseLocation(): RouteState {
   if (/^\/translation(\/.*)?$/.test(path)) {
     return { kind: 'translation', path: '/translation/' };
   }
+  if (/^\/sync(\/.*)?$/.test(path)) {
+    return { kind: 'sync', path: '/sync/' };
+  }
   return { kind: 'home', path: '/' };
 }
 
 interface StoryAppProps {
-  initialKind?: 'home' | 'chapter' | 'speaker' | 'translation';
+  initialKind?: 'home' | 'chapter' | 'speaker' | 'translation' | 'sync';
 }
 
 export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
+  const syncToast = useStore($syncToast);
   const [route, setRoute] = useState<RouteState>({
     kind: initialKind,
     path: initialKind === 'home' ? '/' : `/${initialKind}/`,
@@ -65,6 +76,20 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
 
   useEffect(() => {
     hydrateUserStores();
+    const syncResult = handleUrlSyncHashIfPresent();
+    if (syncResult.restored) {
+      $syncToast.set(
+        `Đã khôi phục cài đặt và ${syncResult.chapterCount} chương từ liên kết đồng bộ!`
+      );
+      if (syncResult.resumePath) {
+        window.history.replaceState({}, '', syncResult.resumePath);
+      } else {
+        window.history.replaceState({}, '', '/');
+      }
+      setTimeout(() => $syncToast.set(null), 6000);
+    } else if (/^\/sync(\/.*)?$/.test(window.location.pathname)) {
+      $isSyncOpen.set(true);
+    }
     setRoute(parseLocation());
     const onPop = () => setRoute(parseLocation());
     window.addEventListener('popstate', onPop);
@@ -106,6 +131,8 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
       document.title = spName ? `${spName} — Speakers — ${base}` : `Speakers — ${base}`;
     } else if (route.kind === 'translation') {
       document.title = `Tiến Độ Dịch Tiếng Việt & Từ Điển — ${base}`;
+    } else if (route.kind === 'sync') {
+      document.title = `Đồng Bộ Đa Thiết Bị — ${base}`;
     } else {
       document.title = base;
     }
@@ -124,7 +151,23 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
     <div class="flex min-h-screen flex-col">
       <Navbar currentPath={route.path} onNavigate={navigate} />
 
-      <div class="mx-auto flex w-full max-w-[1440px] flex-1">
+      {syncToast && (
+        <div class="mx-auto mt-3 w-full max-w-3xl px-3 sm:px-6">
+          <div class="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-xs font-medium text-emerald-500">
+            <span>{syncToast}</span>
+            <button
+              type="button"
+              onClick={() => $syncToast.set(null)}
+              aria-label="Dismiss notification"
+              class="rounded px-1.5 py-0.5 hover:bg-emerald-500/20"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div class="mx-auto flex w-full max-w-[1440px] 2xl:max-w-[1560px] flex-1 safe-px">
         <Sidebar
           index={index}
           speakers={speakers}
@@ -133,7 +176,7 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
           onNavigate={navigate}
         />
 
-        <main class="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main class="min-w-0 flex-1 px-3 py-5 sm:px-6 lg:px-8">
           {loadError ? (
             <div class="surface-card mx-auto max-w-xl rounded-2xl p-6 text-center">
               <h1 class="font-display text-2xl font-bold text-[var(--accent-crimson)]">
@@ -178,7 +221,7 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
         </main>
       </div>
 
-      <footer class="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-5 text-center text-xs text-[var(--text-muted)]">
+      <footer class="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] text-center text-xs text-[var(--text-muted)]">
         <p>
           Non-commercial fan story archive · Text normalized from{' '}
           <a
@@ -194,6 +237,7 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
       </footer>
 
       <SettingsModal />
+      <SyncModal onNavigate={navigate} />
     </div>
   );
 }
