@@ -1650,9 +1650,12 @@ def build_full_compendium(compendium_dir: Path, out_dir: Path) -> None:
         f"  scenes={total_scenes}, lines={total_lines}, speakers={len(speakers_db)}"
     )
 
-    # Generate built-in VI sample translation for Prologue 301 & patch story_index/vi status
+    # Generate built-in VI sample translation for Prologue 301 & sync Phase 3 JSONL chapters
     from build_vi_sample import build_vi_301
     build_vi_301(out_dir)
+    from vi_pipeline import import_all
+    trans_dir = out_dir.parent / "translations" / "vi"
+    import_all(out_dir, trans_dir)
 
 
 def resolve_default_compendium() -> Path | None:

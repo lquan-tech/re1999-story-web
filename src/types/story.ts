@@ -47,6 +47,9 @@ export interface ChapterSummary {
   hasCn: boolean;
   hasTw: boolean;
   hasVi: boolean;
+  viProgress?: number;
+  viTranslatedLines?: number;
+  viComplete?: boolean;
   languages: string[];
   speakers: string[];
 }
@@ -102,12 +105,14 @@ export interface StoryLine {
   cgId: string | null;
   videoId: string | null;
   imageUrl?: string;
+  fallbackLang?: string | null;
 }
 
 export interface StoryChoice {
   index: number;
   text: string;
   targetSceneId: string;
+  fallbackLang?: string | null;
 }
 
 export interface TrailRef {
@@ -174,6 +179,10 @@ export interface ChapterI18n {
   synopsis: string;
   storyUnitCount: number;
   trailCount: number;
+  isPartial?: boolean;
+  translatedLines?: number;
+  totalLines?: number;
+  progress?: number;
   cgs?: CgEntry[];
   scenes: Array<Omit<StoryScene, 'lines'>>;
   lines: Array<{
@@ -186,6 +195,31 @@ export interface ChapterI18n {
     imageUrl?: string;
     cgId?: string | null;
   }>;
+}
+
+export interface ViChapterProgress {
+  title: string;
+  titleVi: string | null;
+  categoryId: string;
+  translatedLines: number;
+  totalLines: number;
+  percent: number;
+  complete: boolean;
+}
+
+export interface ViStatusData {
+  lang: string;
+  status: string;
+  message: string;
+  translatedChapters: number;
+  completeChapters?: number;
+  partialChapters?: number;
+  totalChapters: number;
+  totalLinesTranslated?: number;
+  totalLines?: number;
+  overallPercent?: number;
+  chapters?: string[];
+  progressByChapter?: Record<string, ViChapterProgress>;
 }
 
 export interface Speaker {

@@ -19,10 +19,15 @@ export function ChoiceButton({ choice, displayText, subText, visited = false, on
         {choice.index}
       </span>
       <span class="min-w-0 flex-1">
-        <span class="block text-sm font-medium text-[var(--text-primary)]">
-          {displayText}
+        <span class="flex flex-wrap items-center gap-1.5 text-sm font-medium text-[var(--text-primary)]">
+          {choice.fallbackLang && (
+            <span class="font-mono-meta rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1 py-0.5 text-[10px] text-[var(--text-muted)]">
+              [{choice.fallbackLang}]
+            </span>
+          )}
+          <span>{displayText}</span>
         </span>
-        {subText && (
+        {subText && subText !== displayText && (
           <span class="mt-0.5 block text-xs text-[var(--text-muted)]">
             {subText}
           </span>

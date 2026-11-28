@@ -42,7 +42,18 @@ export function DialogueLine({
     ? transformSpeakerDisplay(rawSpeakerName, line.speakerId, settings, variants)
     : '';
   const displayText = transformStoryText(line.text, settings, variants, { isNarration: isNarrationLine });
-  const displaySubText = subText ? transformStoryText(subText, settings, variants, { isNarration: isNarrationLine }) : null;
+  const rawSub = subText && !(line.fallbackLang && subText === line.text) ? subText : null;
+  const displaySubText = rawSub
+    ? transformStoryText(rawSub, settings, variants, { isNarration: isNarrationLine })
+    : null;
+  const fallbackBadge = line.fallbackLang ? (
+    <span
+      title={`Dòng này chưa có bản dịch tiếng Việt — đang hiển thị bản ${line.fallbackLang}`}
+      class="font-mono-meta inline-block rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1 py-0.2 text-[10px] font-medium text-[var(--text-muted)]"
+    >
+      [{line.fallbackLang}]
+    </span>
+  ) : null;
 
   const handleSpeakerNav = (e: Event) => {
     if (onNavigate && line.speakerId) {
@@ -79,6 +90,7 @@ export function DialogueLine({
     return (
       <blockquote class={`my-2.5 border-l-2 border-[var(--accent-brass)]/60 bg-[var(--bg-surface)]/70 py-2 pr-3 pl-4 italic text-[var(--text-secondary)] ${textSizeClass}`}>
         <span class="whitespace-pre-line">{displayText}</span>
+        {fallbackBadge && <span class="ml-2 not-italic">{fallbackBadge}</span>}
         {displaySubText && (
           <div class="mt-1 whitespace-pre-line text-xs not-italic text-[var(--text-muted)]">
             {displaySubText}
@@ -117,6 +129,7 @@ export function DialogueLine({
     return (
       <div class="my-2.5">
         <p class={`whitespace-pre-line text-[var(--text-secondary)] ${textSizeClass}`}>
+          {fallbackBadge && <span class="mr-1.5 align-middle">{fallbackBadge}</span>}
           {displayText}
         </p>
         {displaySubText && (
@@ -163,6 +176,7 @@ export function DialogueLine({
               {displaySpeaker}
             </span>
           )}
+          {fallbackBadge}
           <span class="font-mono-meta text-[10px] text-[var(--text-muted)] opacity-0 transition group-hover:opacity-100">
             {line.lineId}
           </span>

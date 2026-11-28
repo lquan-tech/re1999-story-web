@@ -55,6 +55,9 @@ const server = http.createServer((req, res) => {
   if (/^\/speaker\/[^/]+\/?$/.test(pathname)) {
     return sendFile(res, path.join(distDir, 'speaker', 'index.html'));
   }
+  if (/^\/translation(\/.*)?$/.test(pathname)) {
+    return sendFile(res, path.join(distDir, 'translation', 'index.html'));
+  }
 
   let candidate = path.resolve(distDir, pathname.replace(/^\/+/, ''));
   if (!candidate.startsWith(distDir)) {

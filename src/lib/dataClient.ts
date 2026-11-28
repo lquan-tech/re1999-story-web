@@ -10,15 +10,25 @@ import type {
   StoryIndex,
   StoryLine,
   StoryScene,
+  ViStatusData,
 } from '../types/story';
 
 const BASE_URL = (import.meta.env.PUBLIC_DATA_BASE_URL || '/wiki-data').replace(/\/+$/, '');
+
+const SHORT_LANG_TAGS: Record<LangCode, string> = {
+  en: 'EN',
+  ja: 'JA',
+  ko: 'KO',
+  'zh-CN': '简中',
+  'zh-TW': '繁中',
+  vi: 'VI',
+};
 
 const cache = {
   index: null as Promise<StoryIndex> | null,
   speakers: null as Promise<Record<string, Speaker>> | null,
   variants: null as Promise<NameVariants> | null,
-  viStatus: null as Promise<{ translatedChapters?: number; chapters?: string[] } | null> | null,
+  viStatus: null as Promise<ViStatusData | null> | null,
   chapters: new Map<string, Promise<ChapterData>>(),
   i18n: new Map<string, Promise<ChapterI18n | null>>(),
 };
@@ -63,11 +73,9 @@ export function fetchChapterBase(chapterId: string): Promise<ChapterData> {
   return cache.chapters.get(chapterId)!;
 }
 
-export function fetchViStatus(): Promise<{ translatedChapters?: number; chapters?: string[] } | null> {
+export function fetchViStatus(): Promise<ViStatusData | null> {
   if (!cache.viStatus) {
-    cache.viStatus = fetchJson<{ translatedChapters?: number; chapters?: string[] }>('i18n/vi/_status.json').catch(
-      () => null
-    );
+    cache.viStatus = fetchJson<ViStatusData>('i18n/vi/_status.json').catch(() => null);
   }
   return cache.viStatus;
 }
@@ -97,30 +105,72 @@ export interface ResolvedChapter {
   activeLang: LangCode;
   requestedLang: LangCode;
   isViPlaceholder: boolean;
+  isViPartial?: boolean;
+  viProgress?: number;
+  viTranslatedLines?: number;
+  viTotalLines?: number;
+  fallbackLangLabel?: string;
   isLangFallback: boolean;
 }
 
 /**
  * Merge base chapter JSON with selected i18n language JSON.
  * Handles both full localized scene reconstruction (for languages with slightly different line splits
- * or CN-only chapters) and lineId patching (for future VI community translations).
+ * or CN-only chapters) and lineId overlay patching (for complete & partial VI translations).
  */
-export async function loadResolvedChapter(chapterId: string, requestedLang: LangCode): Promise<ResolvedChapter> {
+export async function loadResolvedChapter(
+  chapterId: string,
+  requestedLang: LangCode,
+  preferredFallbackLang?: LangCode
+): Promise<ResolvedChapter> {
   const base = await fetchChapterBase(chapterId);
+  const defaultTag = SHORT_LANG_TAGS[(base.defaultLang as LangCode) || 'en'] || 'EN';
 
   if (requestedLang === 'vi') {
     const viStatus = await fetchViStatus();
+    const statusProg = viStatus?.progressByChapter?.[chapterId];
     const hasViTranslation =
       viStatus &&
-      ((Array.isArray(viStatus.chapters) && viStatus.chapters.includes(chapterId)) ||
+      (Boolean(statusProg) ||
+        (Array.isArray(viStatus.chapters) && viStatus.chapters.includes(chapterId)) ||
         (!viStatus.chapters && (viStatus.translatedChapters ?? 0) > 0));
     const viData = hasViTranslation ? await fetchChapterI18n('vi', chapterId) : null;
     if (viData) {
+      let fbChapter = base;
+      let fbTag = defaultTag;
+      if (
+        preferredFallbackLang &&
+        preferredFallbackLang !== 'vi' &&
+        preferredFallbackLang !== base.defaultLang &&
+        base.languages.includes(preferredFallbackLang)
+      ) {
+        const fbI18n = await fetchChapterI18n(preferredFallbackLang, chapterId);
+        if (fbI18n) {
+          fbChapter = applyI18nToChapter(base, fbI18n);
+          fbTag = SHORT_LANG_TAGS[preferredFallbackLang] || preferredFallbackLang.toUpperCase();
+        }
+      }
+
+      const translatedLines =
+        viData.translatedLines ?? statusProg?.translatedLines ?? viData.lines?.length ?? 0;
+      const totalLines = viData.totalLines ?? statusProg?.totalLines ?? base.lineCount;
+      const progress =
+        viData.progress ??
+        statusProg?.percent ??
+        (totalLines > 0 ? Math.round((translatedLines * 1000) / totalLines) / 10 : 100);
+      const isPartial =
+        viData.isPartial ?? (statusProg ? !statusProg.complete : translatedLines < totalLines);
+
       return {
-        chapter: applyI18nToChapter(base, viData),
+        chapter: applyViOverlayToChapter(base, viData, fbChapter, fbTag, defaultTag),
         activeLang: 'vi',
         requestedLang,
         isViPlaceholder: false,
+        isViPartial: isPartial,
+        viProgress: progress,
+        viTranslatedLines: translatedLines,
+        viTotalLines: totalLines,
+        fallbackLangLabel: fbTag,
         isLangFallback: false,
       };
     }
@@ -233,6 +283,131 @@ function applyI18nToChapter(base: ChapterData, i18n: ChapterI18n): ChapterData {
         return p ? { ...ln, text: p.text, speakerName: p.speakerName ?? ln.speakerName } : ln;
       }),
     })),
+  };
+}
+
+function applyViOverlayToChapter(
+  base: ChapterData,
+  vi: ChapterI18n,
+  fallbackChapter: ChapterData,
+  fbTag: string,
+  defaultTag: string
+): ChapterData {
+  const viSceneMap = new Map<string, Omit<StoryScene, 'lines'>>();
+  for (const vsc of vi.scenes || []) {
+    viSceneMap.set(vsc.id, vsc);
+  }
+
+  const fbSceneMap = new Map<string, StoryScene>();
+  for (const fsc of fallbackChapter.scenes || []) {
+    fbSceneMap.set(fsc.id, fsc);
+  }
+
+  const linePatch = new Map<string, { text: string; speakerName?: string | null }>();
+  for (const ln of vi.lines || []) {
+    linePatch.set(ln.lineId, { text: ln.text, speakerName: ln.speakerName });
+  }
+
+  const patchedScenes: StoryScene[] = base.scenes.map((sc) => {
+    const vsc = viSceneMap.get(sc.id);
+    const fsc = fbSceneMap.get(sc.id) || fbSceneMap.get(sc.unitId);
+
+    const vChoicesByIdx = new Map<number, string>();
+    for (const vc of vsc?.choices || []) {
+      vChoicesByIdx.set(vc.index, vc.text);
+    }
+
+    const patchedChoices = sc.choices.map((c) => {
+      const viChoiceText = vChoicesByIdx.get(c.index);
+      if (viChoiceText) {
+        return { ...c, text: viChoiceText, fallbackLang: null };
+      }
+      const fbChoice = fsc?.choices?.find((fc) => fc.index === c.index);
+      return fbChoice
+        ? { ...c, text: fbChoice.text, fallbackLang: fbTag }
+        : { ...c, fallbackLang: defaultTag };
+    });
+
+    const patchedLines: StoryLine[] = sc.lines.map((ln, lIdx) => {
+      const p = linePatch.get(ln.lineId);
+      if (p) {
+        return {
+          ...ln,
+          text: p.text,
+          speakerName: p.speakerName ?? ln.speakerName,
+          fallbackLang: null,
+        };
+      }
+      const fbLine = fallbackChapter !== base && fsc ? matchSubLine(ln, lIdx, fsc) : undefined;
+      if (fbLine) {
+        return {
+          ...ln,
+          text: fbLine.text,
+          speakerName: fbLine.speakerName ?? ln.speakerName,
+          fallbackLang: fbTag,
+        };
+      }
+      return { ...ln, fallbackLang: defaultTag };
+    });
+
+    return {
+      ...sc,
+      title: vsc?.title || fsc?.title || sc.title,
+      synopsis: vsc?.synopsis ?? fsc?.synopsis ?? sc.synopsis,
+      branchLabel: vsc?.branchLabel ?? sc.branchLabel,
+      trails: vsc?.trails && vsc.trails.length > 0 ? vsc.trails : sc.trails,
+      choices: patchedChoices,
+      lines: patchedLines,
+    };
+  });
+
+  return {
+    ...base,
+    title: vi.title || base.title,
+    synopsis: vi.synopsis ?? base.synopsis,
+    scenes: patchedScenes,
+  };
+}
+
+export function getChapterViBadge(
+  ch: ChapterSummary,
+  viStatus?: ViStatusData | null
+): {
+  hasVi: boolean;
+  complete: boolean;
+  percent: number;
+  translatedLines: number;
+  totalLines: number;
+} {
+  const prog = viStatus?.progressByChapter?.[ch.id];
+  if (prog) {
+    return {
+      hasVi: true,
+      complete: Boolean(prog.complete),
+      percent: prog.percent,
+      translatedLines: prog.translatedLines,
+      totalLines: prog.totalLines,
+    };
+  }
+  if (ch.hasVi) {
+    const pct = ch.viProgress ?? 100;
+    const total = ch.lineCount;
+    const translated = ch.viTranslatedLines ?? total;
+    const complete = ch.viComplete ?? pct >= 100;
+    return {
+      hasVi: true,
+      complete,
+      percent: pct,
+      translatedLines: translated,
+      totalLines: total,
+    };
+  }
+  return {
+    hasVi: false,
+    complete: false,
+    percent: 0,
+    translatedLines: 0,
+    totalLines: ch.lineCount,
   };
 }
 

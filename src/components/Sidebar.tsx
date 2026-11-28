@@ -2,21 +2,23 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useStore } from '@nanostores/preact';
 import {
   chapterMatchesQuery,
+  getChapterViBadge,
   getLocalizedCategoryLabel,
   getLocalizedChapterSummary,
   getLocalizedGroupTitle,
 } from '../lib/dataClient';
 import { $isSidebarOpen, $settings } from '../stores/appStore';
-import type { Speaker, StoryIndex } from '../types/story';
+import type { Speaker, StoryIndex, ViStatusData } from '../types/story';
 
 interface SidebarProps {
   index: StoryIndex | null;
   speakers?: Record<string, Speaker> | null;
+  viStatus?: ViStatusData | null;
   activeChapterId?: string;
   onNavigate?: (path: string) => void;
 }
 
-export function Sidebar({ index, speakers, activeChapterId, onNavigate }: SidebarProps) {
+export function Sidebar({ index, speakers, viStatus, activeChapterId, onNavigate }: SidebarProps) {
   const settings = useStore($settings);
   const isOpen = useStore($isSidebarOpen);
   const [query, setQuery] = useState('');
@@ -146,6 +148,7 @@ export function Sidebar({ index, speakers, activeChapterId, onNavigate }: Sideba
                             {grp.chapters.map((ch) => {
                               const loc = getLocalizedChapterSummary(ch, settings.lang);
                               const active = ch.id === activeChapterId;
+                              const viInfo = getChapterViBadge(ch, viStatus);
                               return (
                                 <li key={ch.id}>
                                   <a
@@ -161,9 +164,20 @@ export function Sidebar({ index, speakers, activeChapterId, onNavigate }: Sideba
                                       {ch.id}
                                     </span>
                                     <span class="line-clamp-2 flex-1 leading-snug">{loc.title}</span>
-                                    {ch.hasVi && (
-                                      <span class="font-mono-meta mt-0.5 shrink-0 rounded bg-emerald-500/15 px-1 text-[9px] font-bold text-emerald-500">
-                                        VI
+                                    {viInfo.hasVi && (
+                                      <span
+                                        title={
+                                          viInfo.complete
+                                            ? 'Đã dịch 100% (VI)'
+                                            : `Đang dịch một phần (VI Partial — ${viInfo.percent}%)`
+                                        }
+                                        class={`font-mono-meta mt-0.5 shrink-0 rounded px-1 text-[9px] font-bold ${
+                                          viInfo.complete
+                                            ? 'bg-emerald-500/15 text-emerald-500'
+                                            : 'bg-amber-500/15 text-amber-400'
+                                        }`}
+                                      >
+                                        {viInfo.complete ? 'VI 100%' : `${Math.round(viInfo.percent)}%`}
                                       </span>
                                     )}
                                   </a>
@@ -182,7 +196,17 @@ export function Sidebar({ index, speakers, activeChapterId, onNavigate }: Sideba
         )}
       </nav>
 
-      <div class="border-t border-[var(--border-hairline)] px-3 py-2.5 text-[11px] text-[var(--text-muted)]">
+      <div class="space-y-1.5 border-t border-[var(--border-hairline)] px-3 py-2.5 text-[11px] text-[var(--text-muted)]">
+        <a
+          href="/translation/"
+          onClick={(e) => handleNav(e, '/translation/')}
+          class="flex items-center justify-between font-medium text-[var(--text-secondary)] hover:text-[var(--accent-brass)]"
+        >
+          <span>Tiến Độ Dịch VI &amp; Từ Điển</span>
+          <span class="font-mono-meta text-emerald-500">
+            {viStatus ? `${viStatus.overallPercent ?? 0}%` : 'VI'} →
+          </span>
+        </a>
         <a
           href="/speaker/"
           onClick={(e) => handleNav(e, '/speaker/')}

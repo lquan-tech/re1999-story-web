@@ -56,6 +56,8 @@ function localDevPlugin() {
             req.url = `/chapter/${suffix}`;
           } else if (/^\/speaker\/[^/]+\/?$/.test(pathname)) {
             req.url = `/speaker/${suffix}`;
+          } else if (/^\/translation(\/.*)?$/.test(pathname)) {
+            req.url = `/translation/${suffix}`;
           }
           next();
         }
@@ -78,6 +80,13 @@ function localDevPlugin() {
             }
           } else if (/^\/speaker\/[^/]+\/?$/.test(pathname)) {
             const target = path.join(distDir, 'speaker', 'index.html');
+            if (fs.existsSync(target)) {
+              res.setHeader('Content-Type', 'text/html; charset=utf-8');
+              fs.createReadStream(target).pipe(res);
+              return;
+            }
+          } else if (/^\/translation(\/.*)?$/.test(pathname)) {
+            const target = path.join(distDir, 'translation', 'index.html');
             if (fs.existsSync(target)) {
               res.setHeader('Content-Type', 'text/html; charset=utf-8');
               fs.createReadStream(target).pipe(res);

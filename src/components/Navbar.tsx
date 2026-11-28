@@ -86,6 +86,17 @@ export function Navbar({ currentPath = '/', onNavigate, showSidebarToggle = true
             >
               Speakers
             </a>
+            <a
+              href="/translation/"
+              onClick={(e) => handleLink(e, '/translation/')}
+              class={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                currentPath.startsWith('/translation')
+                  ? 'bg-[var(--accent-brass-soft)] text-[var(--accent-brass)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              VI Translation
+            </a>
           </nav>
         </div>
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useStore } from '@nanostores/preact';
 import {
+  getChapterViBadge,
   getLocalizedCategoryLabel,
   loadResolvedChapter,
   matchSubLine,
@@ -24,6 +25,7 @@ import type {
   StoryChoice,
   StoryIndex,
   StoryScene,
+  ViStatusData,
 } from '../types/story';
 import { CGGallery } from './CGGallery';
 import { ChoiceButton } from './ChoiceButton';
@@ -37,6 +39,7 @@ interface ReaderProps {
   index: StoryIndex | null;
   speakers: Record<string, Speaker> | null;
   variants: NameVariants | null;
+  viStatus?: ViStatusData | null;
   onNavigate?: (path: string) => void;
 }
 
@@ -56,7 +59,7 @@ function syncSceneUrl(chapterId: string, sceneId: string): void {
   window.history.replaceState({}, '', `${url.pathname}?${url.searchParams.toString()}`);
 }
 
-export function Reader({ chapterId, index, speakers, variants, onNavigate }: ReaderProps) {
+export function Reader({ chapterId, index, speakers, variants, viStatus, onNavigate }: ReaderProps) {
   const settings = useStore($settings);
   const progress = useStore($progress);
 
@@ -75,6 +78,11 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
   const activeSceneIdRef = useRef<string>('');
   activeSceneIdRef.current = activeSceneId;
 
+  const preferredViFallback =
+    settings.lang === 'vi' && settings.subLang !== 'off' && settings.subLang !== 'vi'
+      ? settings.subLang
+      : undefined;
+
   useEffect(() => {
     let cancelled = false;
     const isChapterSwitch = prevChapterIdRef.current !== chapterId;
@@ -87,7 +95,7 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
       setSceneHistory([]);
     }
 
-    loadResolvedChapter(chapterId, settings.lang)
+    loadResolvedChapter(chapterId, settings.lang, preferredViFallback)
       .then((res) => {
         if (cancelled) return;
         setResolved(res);
@@ -132,7 +140,7 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
     return () => {
       cancelled = true;
     };
-  }, [chapterId, settings.lang]);
+  }, [chapterId, settings.lang, preferredViFallback]);
 
   // Load secondary language data for Bilingual Sub-line Mode
   useEffect(() => {
@@ -274,6 +282,28 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
     return cat ? getLocalizedCategoryLabel(cat, settings.lang) : chapter.categoryId;
   }, [index, chapter, settings.lang]);
 
+  const chapterSummary = useMemo(() => {
+    if (!index || !chapter) return null;
+    for (const cat of index.categories) {
+      for (const grp of cat.groups) {
+        const found = grp.chapters.find((c) => c.id === chapter.id);
+        if (found) return found;
+      }
+    }
+    return null;
+  }, [index, chapter]);
+
+  const viInfo = useMemo(() => {
+    if (resolved?.activeLang === 'vi' && !resolved.isViPlaceholder) {
+      const total = resolved.viTotalLines ?? chapter?.lineCount ?? 0;
+      const translated = resolved.viTranslatedLines ?? total;
+      const pct = resolved.viProgress ?? 100;
+      const complete = resolved.isViPartial !== undefined ? !resolved.isViPartial : pct >= 100;
+      return { hasVi: true, complete, percent: pct, translatedLines: translated, totalLines: total };
+    }
+    return chapterSummary ? getChapterViBadge(chapterSummary, viStatus) : null;
+  }, [resolved, chapter, chapterSummary, viStatus]);
+
   const headerLanguages = useMemo(() => {
     if (!chapter) return [];
     const list = [...chapter.languages];
@@ -347,6 +377,19 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
             </a>
             <span>/</span>
             <span class="font-mono-meta text-[var(--accent-brass)]">#{chapter.id}</span>
+            {viInfo?.hasVi && (
+              <span
+                class={`font-mono-meta rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                  viInfo.complete
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500'
+                    : 'border-amber-500/40 bg-amber-500/15 text-amber-400'
+                }`}
+              >
+                {viInfo.complete
+                  ? 'Đã dịch 100% (VI)'
+                  : `Đang dịch một phần (VI Partial — ${viInfo.percent}%)`}
+              </span>
+            )}
           </div>
 
           <div class="flex flex-wrap items-center gap-1.5">
@@ -388,12 +431,52 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
         </div>
       </header>
 
-      {/* Language / VI Placeholder Notice */}
+      {/* Language / VI Placeholder / Partial Notice */}
       {resolved?.isViPlaceholder && (
-        <div class="mt-4 rounded-xl border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-4 py-3 text-xs text-[var(--text-primary)]">
-          <strong class="text-[var(--accent-brass)]">Tiếng Việt (Phase 3 — Đang dịch):</strong>{' '}
-          Chương này chưa có bản dịch VI hoàn chỉnh; đang hiển thị văn bản đối chiếu{' '}
-          <span class="font-mono-meta font-semibold uppercase">{resolved.activeLang}</span>.
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-4 py-3 text-xs text-[var(--text-primary)]">
+          <div>
+            <strong class="text-[var(--accent-brass)]">Tiếng Việt (Phase 3 — Đang dịch):</strong>{' '}
+            Chương này chưa có bản dịch VI; đang hiển thị văn bản đối chiếu{' '}
+            <span class="font-mono-meta font-semibold uppercase">{resolved.activeLang}</span>.
+          </div>
+          <a
+            href="/translation/"
+            onClick={(e) => {
+              if (onNavigate) {
+                e.preventDefault();
+                onNavigate('/translation/');
+              }
+            }}
+            class="font-semibold text-[var(--accent-brass)] hover:underline"
+          >
+            Xem tiến độ dịch →
+          </a>
+        </div>
+      )}
+
+      {!resolved?.isViPlaceholder && resolved?.isViPartial && (
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-[var(--text-primary)]">
+          <div>
+            <strong class="text-amber-400">
+              Đang dịch một phần (VI Partial — {resolved.viProgress}% ·{' '}
+              {resolved.viTranslatedLines}/{resolved.viTotalLines} dòng):
+            </strong>{' '}
+            Các dòng chưa dịch sẽ fallback mượt sang{' '}
+            <span class="font-mono-meta font-semibold">[{resolved.fallbackLangLabel || 'EN'}]</span>{' '}
+            (hoặc theo ngôn ngữ Sub bạn chọn).
+          </div>
+          <a
+            href="/translation/"
+            onClick={(e) => {
+              if (onNavigate) {
+                e.preventDefault();
+                onNavigate('/translation/');
+              }
+            }}
+            class="font-semibold text-amber-400 hover:underline"
+          >
+            Tiến Độ Dịch &amp; Từ Điển →
+          </a>
         </div>
       )}
 

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'preact/hooks';
 import { useStore } from '@nanostores/preact';
 import { flattenChapters, getLocalizedSpeakerName } from '../lib/dataClient';
 import { $settings } from '../stores/appStore';
-import type { Speaker, StoryIndex } from '../types/story';
+import type { Speaker, StoryIndex, ViStatusData } from '../types/story';
 import { ChapterCard } from './ChapterCard';
 import { SpeakerAvatar } from './SpeakerAvatar';
 
@@ -10,10 +10,11 @@ interface SpeakerViewProps {
   speakerId?: string;
   index: StoryIndex | null;
   speakers: Record<string, Speaker> | null;
+  viStatus?: ViStatusData | null;
   onNavigate?: (path: string) => void;
 }
 
-export function SpeakerView({ speakerId, index, speakers, onNavigate }: SpeakerViewProps) {
+export function SpeakerView({ speakerId, index, speakers, viStatus, onNavigate }: SpeakerViewProps) {
   const settings = useStore($settings);
   const [query, setQuery] = useState('');
   const [importantOnly, setImportantOnly] = useState(true);
@@ -145,6 +146,7 @@ export function SpeakerView({ speakerId, index, speakers, onNavigate }: SpeakerV
                   chapter={ch}
                   categoryLabel={ch.categoryLabel}
                   speakersMap={speakers}
+                  viStatus={viStatus}
                   onNavigate={onNavigate}
                 />
               ))}

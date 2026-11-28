@@ -8,16 +8,17 @@ import {
   getLocalizedGroupTitle,
 } from '../lib/dataClient';
 import { $progress, $settings } from '../stores/appStore';
-import type { Speaker, StoryIndex } from '../types/story';
+import type { Speaker, StoryIndex, ViStatusData } from '../types/story';
 import { ChapterCard } from './ChapterCard';
 
 interface HomeViewProps {
   index: StoryIndex | null;
   speakers: Record<string, Speaker> | null;
+  viStatus?: ViStatusData | null;
   onNavigate?: (path: string) => void;
 }
 
-export function HomeView({ index, speakers, onNavigate }: HomeViewProps) {
+export function HomeView({ index, speakers, viStatus, onNavigate }: HomeViewProps) {
   const settings = useStore($settings);
   const progress = useStore($progress);
   const [selectedCat, setSelectedCat] = useState<string>('all');
@@ -106,6 +107,13 @@ export function HomeView({ index, speakers, onNavigate }: HomeViewProps) {
               class="rounded-xl border border-[var(--border-brass)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-brass)]"
             >
               Chapter 1: In Our Time
+            </a>
+            <a
+              href="/translation/"
+              onClick={(e) => handleLink(e, '/translation/')}
+              class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs font-semibold text-emerald-500 transition hover:bg-emerald-500/20"
+            >
+              Tiến Độ Dịch VI ({viStatus?.overallPercent ?? 0}%) →
             </a>
             {latestProgress && (
               <a
@@ -264,6 +272,7 @@ export function HomeView({ index, speakers, onNavigate }: HomeViewProps) {
                           chapter={ch}
                           categoryLabel={getLocalizedCategoryLabel(cat, settings.lang)}
                           speakersMap={speakers}
+                          viStatus={viStatus}
                           onNavigate={onNavigate}
                         />
                       ))}

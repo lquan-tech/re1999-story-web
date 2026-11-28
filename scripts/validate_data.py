@@ -129,18 +129,27 @@ def validate(wiki_dir: Path) -> None:
         assert_cond(spk.get("lineCount", 0) > 0 and spk.get("chapterCount", 0) > 0, f"Speaker {sid} has zero lineCount/chapterCount")
     assert_cond(len(variants.get("pairs", [])) > 0, "name_variants.json has no pairs")
 
-    # Validate Chapter 301 VI translation (Part 3.3)
+    # Validate Phase 3 VI translations (301 complete + 101 partial + _status.json)
     assert_cond(chapter_301_entry is not None and chapter_301_entry.get("hasVi") is True, "Chapter 301 must have hasVi=True in story_index")
     vi_301_path = wiki_dir / "i18n" / "vi" / "301.json"
+    vi_101_path = wiki_dir / "i18n" / "vi" / "101.json"
     vi_status_path = wiki_dir / "i18n" / "vi" / "_status.json"
     assert_cond(vi_301_path.exists(), f"Missing {vi_301_path}")
+    assert_cond(vi_101_path.exists(), f"Missing {vi_101_path}")
     assert_cond(vi_status_path.exists(), f"Missing {vi_status_path}")
     vi_301 = json.loads(vi_301_path.read_text(encoding="utf-8"))
+    vi_101 = json.loads(vi_101_path.read_text(encoding="utf-8"))
     vi_status = json.loads(vi_status_path.read_text(encoding="utf-8"))
-    assert_cond("301" in (vi_status.get("chapters") or []) and vi_status.get("translatedChapters", 0) >= 1, "i18n/vi/_status.json must register 301")
+    assert_cond("301" in (vi_status.get("chapters") or []) and "101" in (vi_status.get("chapters") or []), "i18n/vi/_status.json must register both 301 and 101")
+    assert_cond(vi_status.get("translatedChapters", 0) >= 2, "translatedChapters must be >= 2")
+    prog_map = vi_status.get("progressByChapter") or {}
+    assert_cond(prog_map.get("301", {}).get("complete") is True, "301 progressByChapter must be complete=True")
+    assert_cond(prog_map.get("101", {}).get("complete") is False and prog_map.get("101", {}).get("translatedLines", 0) >= 186, "101 progressByChapter must track partial >= 186 lines")
     ch_301_base = json.loads((wiki_dir / "chapters" / "301.json").read_text(encoding="utf-8"))
+    ch_101_base = json.loads((wiki_dir / "chapters" / "101.json").read_text(encoding="utf-8"))
     assert_cond(len(vi_301.get("lines", [])) == ch_301_base["lineCount"], f"vi/301 line count mismatch: {len(vi_301.get('lines', []))} != {ch_301_base['lineCount']}")
     assert_cond(len(vi_301.get("scenes", [])) == len(ch_301_base["scenes"]), "vi/301 scene count mismatch")
+    assert_cond(186 <= len(vi_101.get("lines", [])) < ch_101_base["lineCount"], f"vi/101 line count out of range: {len(vi_101.get('lines', []))}")
 
     print(
         f"[VALID] All checks passed!\n"

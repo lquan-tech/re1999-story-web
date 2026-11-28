@@ -3,18 +3,20 @@ import {
   fetchNameVariants,
   fetchSpeakers,
   fetchStoryIndex,
+  fetchViStatus,
 } from '../lib/dataClient';
 import { hydrateUserStores } from '../stores/appStore';
-import type { NameVariants, Speaker, StoryIndex } from '../types/story';
+import type { NameVariants, Speaker, StoryIndex, ViStatusData } from '../types/story';
 import { HomeView } from './HomeView';
 import { Navbar } from './Navbar';
 import { Reader } from './Reader';
 import { SettingsModal } from './SettingsModal';
 import { Sidebar } from './Sidebar';
 import { SpeakerView } from './SpeakerView';
+import { TranslationView } from './TranslationView';
 
 interface RouteState {
-  kind: 'home' | 'chapter' | 'speaker';
+  kind: 'home' | 'chapter' | 'speaker' | 'translation';
   id?: string;
   path: string;
 }
@@ -40,11 +42,14 @@ function parseLocation(): RouteState {
   if (/^\/speaker\/?$/.test(path)) {
     return { kind: 'speaker', path };
   }
+  if (/^\/translation(\/.*)?$/.test(path)) {
+    return { kind: 'translation', path: '/translation/' };
+  }
   return { kind: 'home', path: '/' };
 }
 
 interface StoryAppProps {
-  initialKind?: 'home' | 'chapter' | 'speaker';
+  initialKind?: 'home' | 'chapter' | 'speaker' | 'translation';
 }
 
 export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
@@ -55,6 +60,7 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
   const [index, setIndex] = useState<StoryIndex | null>(null);
   const [speakers, setSpeakers] = useState<Record<string, Speaker> | null>(null);
   const [variants, setVariants] = useState<NameVariants | null>(null);
+  const [viStatus, setViStatus] = useState<ViStatusData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -66,11 +72,12 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
   }, []);
 
   useEffect(() => {
-    Promise.all([fetchStoryIndex(), fetchSpeakers(), fetchNameVariants()])
-      .then(([idx, spk, vars]) => {
+    Promise.all([fetchStoryIndex(), fetchSpeakers(), fetchNameVariants(), fetchViStatus()])
+      .then(([idx, spk, vars, vstat]) => {
         setIndex(idx);
         setSpeakers(spk);
         setVariants(vars);
+        setViStatus(vstat);
       })
       .catch((err) => {
         setLoadError(err instanceof Error ? err.message : 'Failed to load wiki-data');
@@ -97,6 +104,8 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
     } else if (route.kind === 'speaker') {
       const spName = route.id && speakers?.[route.id]?.name;
       document.title = spName ? `${spName} — Speakers — ${base}` : `Speakers — ${base}`;
+    } else if (route.kind === 'translation') {
+      document.title = `Tiến Độ Dịch Tiếng Việt & Từ Điển — ${base}`;
     } else {
       document.title = base;
     }
@@ -119,6 +128,7 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
         <Sidebar
           index={index}
           speakers={speakers}
+          viStatus={viStatus}
           activeChapterId={route.kind === 'chapter' ? route.id : undefined}
           onNavigate={navigate}
         />
@@ -138,6 +148,7 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
                 index={index}
                 speakers={speakers}
                 variants={variants}
+                viStatus={viStatus}
                 onNavigate={navigate}
               />
             ) : (
@@ -151,10 +162,18 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
               speakerId={route.id}
               index={index}
               speakers={speakers}
+              viStatus={viStatus}
+              onNavigate={navigate}
+            />
+          ) : route.kind === 'translation' ? (
+            <TranslationView
+              index={index}
+              viStatus={viStatus}
+              variants={variants}
               onNavigate={navigate}
             />
           ) : (
-            <HomeView index={index} speakers={speakers} onNavigate={navigate} />
+            <HomeView index={index} speakers={speakers} viStatus={viStatus} onNavigate={navigate} />
           )}
         </main>
       </div>

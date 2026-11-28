@@ -1,21 +1,23 @@
 import { useStore } from '@nanostores/preact';
-import { getLocalizedChapterSummary } from '../lib/dataClient';
+import { getChapterViBadge, getLocalizedChapterSummary } from '../lib/dataClient';
 import { $progress, $settings } from '../stores/appStore';
-import type { ChapterSummary, Speaker } from '../types/story';
+import type { ChapterSummary, Speaker, ViStatusData } from '../types/story';
 import { SpeakerAvatar } from './SpeakerAvatar';
 
 interface ChapterCardProps {
   chapter: ChapterSummary;
   categoryLabel?: string;
   speakersMap?: Record<string, Speaker> | null;
+  viStatus?: ViStatusData | null;
   onNavigate?: (path: string) => void;
 }
 
-export function ChapterCard({ chapter, categoryLabel, speakersMap, onNavigate }: ChapterCardProps) {
+export function ChapterCard({ chapter, categoryLabel, speakersMap, viStatus, onNavigate }: ChapterCardProps) {
   const settings = useStore($settings);
   const progress = useStore($progress);
   const loc = getLocalizedChapterSummary(chapter, settings.lang);
   const saved = progress[chapter.id];
+  const viInfo = getChapterViBadge(chapter, viStatus);
 
   const topSpeakers = chapter.speakers
     .filter((id) => id !== 'unknown')
@@ -47,9 +49,20 @@ export function ChapterCard({ chapter, categoryLabel, speakersMap, onNavigate }:
             )}
           </div>
           <div class="flex items-center gap-1.5">
-            {chapter.hasVi && (
-              <span class="font-mono-meta rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500">
-                VI
+            {viInfo.hasVi && (
+              <span
+                title={
+                  viInfo.complete
+                    ? 'Đã dịch 100% (VI)'
+                    : `Đang dịch một phần (VI Partial — ${viInfo.percent}%)`
+                }
+                class={`font-mono-meta rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                  viInfo.complete
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500'
+                    : 'border-amber-500/40 bg-amber-500/15 text-amber-400'
+                }`}
+              >
+                {viInfo.complete ? 'VI 100%' : `VI ${Math.round(viInfo.percent)}%`}
               </span>
             )}
             {saved && (
