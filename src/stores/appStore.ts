@@ -1,14 +1,16 @@
 import { atom } from 'nanostores';
-import type { LangCode, NameVariants } from '../types/story';
+import type { LangCode, NameVariantPair, NameVariants } from '../types/story';
 
 export type McGender = 'female' | 'male' | 'neutral';
 export type NameVariantMode = 'en' | 'hv';
 export type ReaderMode = 'interactive' | 'full';
 export type ThemeMode = 'dark' | 'light';
 export type FontSizeMode = 'compact' | 'comfortable' | 'large';
+export type SubLangMode = LangCode | 'off';
 
 export interface UserSettings {
   lang: LangCode;
+  subLang: SubLangMode;
   theme: ThemeMode;
   mcName: string;
   mcGender: McGender;
@@ -22,6 +24,7 @@ const PROGRESS_KEY = 're1999_progress_v1';
 
 const DEFAULT_SETTINGS: UserSettings = {
   lang: 'en',
+  subLang: 'off',
   theme: 'dark',
   mcName: 'Vertin',
   mcGender: 'female',
@@ -126,17 +129,122 @@ function preserveCaseReplace(match: string, target: string): string {
   return target;
 }
 
+interface CompiledVariantRule {
+  pair: NameVariantPair;
+  enRegex: RegExp | null;
+  keyRegex: RegExp | null;
+}
+
+interface CompiledVariants {
+  rules: CompiledVariantRule[];
+  byTermLower: Map<string, string>;
+  otherCharacterRegex: RegExp | null;
+}
+
+const variantCache = new WeakMap<NameVariants, CompiledVariants>();
+
+const EXTRA_NON_MC_NAMES = [
+  'Sonetto', 'Regulus', 'Schneider', 'Matilda', 'Sotheby', 'Druvis',
+  'Lilya', 'Arcana', 'Mesmer', 'Forget Me Not', 'APPLe',
+  'Mr. Duncan', 'Madam Z', 'Constantine',
+];
+
+function getCompiledVariants(variants: NameVariants | null): CompiledVariants | null {
+  if (!variants || !variants.pairs?.length) return null;
+  const cached = variantCache.get(variants);
+  if (cached) return cached;
+
+  const sorted = [...variants.pairs].sort(
+    (a, b) => Math.max(b.en.length, b.key?.length || 0) - Math.max(a.en.length, a.key?.length || 0)
+  );
+
+  const rules: CompiledVariantRule[] = [];
+  const byTermLower = new Map<string, string>();
+  const otherCharTerms = new Set<string>(EXTRA_NON_MC_NAMES);
+
+  for (const pair of sorted) {
+    if (!pair.hv) continue;
+    if (pair.en && pair.en !== pair.hv) {
+      byTermLower.set(pair.en.toLowerCase(), pair.hv);
+    }
+    if (pair.key && pair.key !== pair.hv) {
+      byTermLower.set(pair.key.toLowerCase(), pair.hv);
+    }
+    if (pair.kind === 'character' && pair.en && pair.en.toLowerCase() !== 'vertin') {
+      otherCharTerms.add(pair.en);
+    }
+    const enRegex =
+      pair.en && pair.en !== pair.hv
+        ? new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(pair.en)}(?![A-Za-z0-9_])`, 'g')
+        : null;
+    const keyRegex =
+      pair.key && pair.key !== pair.hv
+        ? new RegExp(escapeRegExp(pair.key), 'g')
+        : null;
+    if (enRegex || keyRegex) {
+      rules.push({ pair, enRegex, keyRegex });
+    }
+  }
+
+  const charPatterns = [...otherCharTerms]
+    .filter((t) => /^[A-Za-z]/.test(t) && t.length >= 2)
+    .sort((a, b) => b.length - a.length)
+    .map((t) => escapeRegExp(t));
+  const otherCharacterRegex = charPatterns.length
+    ? new RegExp(`\\b(?:${charPatterns.join('|')}|(?:Ms\\.|Miss|Mrs\\.|Madame|Madam)\\s+[A-Z][a-z]+)\\b`)
+    : null;
+
+  const compiled: CompiledVariants = { rules, byTermLower, otherCharacterRegex };
+  variantCache.set(variants, compiled);
+  return compiled;
+}
+
+// Trailing words after "her" that indicate object pronoun ("to her", "at her and...") rather than possessive ("her suitcase")
+const OBJECT_HER_FOLLOWERS = new Set([
+  'and', 'or', 'but', 'to', 'at', 'with', 'for', 'from', 'of', 'on', 'in',
+  'into', 'onto', 'out', 'away', 'back', 'up', 'down', 'over', 'off',
+  'about', 'around', 'through', 'before', 'after', 'while', 'when', 'as',
+  'than', 'because', 'if', 'so', 'then', 'that', 'which', 'is', 'was',
+]);
+
+function replaceEnglishGenderPronouns(text: string, gender: 'male' | 'neutral'): string {
+  return text.replace(/\b(she|her|hers|herself)\b/gi, (match, _grp, offset: number, fullStr: string) => {
+    const low = match.toLowerCase();
+    if (low === 'she') {
+      return preserveCaseReplace(match, gender === 'male' ? 'he' : 'they');
+    }
+    if (low === 'hers') {
+      return preserveCaseReplace(match, gender === 'male' ? 'his' : 'theirs');
+    }
+    if (low === 'herself') {
+      return preserveCaseReplace(match, gender === 'male' ? 'himself' : 'themself');
+    }
+
+    // Disambiguate possessive "her <noun>" vs object "... her[.,!?;] / her <prep/conj>"
+    const rest = fullStr.slice(offset + match.length);
+    const trimmedRest = rest.replace(/^[ \t]+/, '');
+    if (!trimmedRest || /^[.,!?;:—–\-"')\]”…]/.test(trimmedRest)) {
+      return preserveCaseReplace(match, gender === 'male' ? 'him' : 'them');
+    }
+    const nextWordMatch = trimmedRest.match(/^([A-Za-z]+)/);
+    if (nextWordMatch && OBJECT_HER_FOLLOWERS.has(nextWordMatch[1].toLowerCase())) {
+      return preserveCaseReplace(match, gender === 'male' ? 'him' : 'them');
+    }
+    return preserveCaseReplace(match, gender === 'male' ? 'his' : 'their');
+  });
+}
+
 /**
  * Transform dialogue/narration text with:
  *  1) Custom MC name (replacing default Vertin aliases when customized)
- *  2) MC gender pronoun adjustments when MC gender != female (primarily for MC/Vertin narration/lines)
- *  3) Proper-noun EN <-> Hán-Việt toggle from name_variants.json
+ *  2) MC gender pronoun adjustments ONLY on narration or lines explicitly mentioning MC
+ *  3) Proper-noun EN / CJK <-> Hán-Việt toggle via cached regex rules
  */
 export function transformStoryText(
   text: string,
   settings: UserSettings,
   variants: NameVariants | null,
-  options?: { isMcLine?: boolean }
+  options?: { isNarration?: boolean }
 ): string {
   let out = text;
   const customMc = settings.mcName.trim();
@@ -148,38 +256,41 @@ export function transformStoryText(
       .replace(/维尔汀|維爾汀|ヴェルティ|버틴/g, customMc);
   }
 
-  // Apply MC gender pronoun helper on MC-centric text when gender is customized away from canon female
-  if (settings.mcGender !== 'female' && (options?.isMcLine || /\bVertin\b/.test(text) || (hasCustomMc && out.includes(customMc)))) {
+  const compiled = getCompiledVariants(variants);
+  const mentionsMc =
+    /\b(Vertin|Timekeeper)\b/i.test(text) ||
+    /维尔汀|維爾汀|ヴェルティ|버틴|司辰/.test(text) ||
+    (hasCustomMc && out.includes(customMc));
+  const mentionsOtherChar =
+    !mentionsMc &&
+    Boolean(
+      compiled?.otherCharacterRegex?.test(text) ||
+        /\b(Sonetto|Regulus|Schneider|Matilda|Sotheby|Druvis|Lilya|Arcana|Mesmer|(?:Ms\.|Miss|Mrs\.|Madame|Madam)\s+[A-Z][a-z]+)\b/.test(text)
+    );
+  if (settings.mcGender !== 'female' && (mentionsMc || (options?.isNarration && !mentionsOtherChar))) {
     if (settings.mcGender === 'male') {
-      out = out
-        .replace(/\b(she|her|hers|herself)\b/gi, (m) => {
-          const low = m.toLowerCase();
-          if (low === 'she') return preserveCaseReplace(m, 'he');
-          if (low === 'hers') return preserveCaseReplace(m, 'his');
-          if (low === 'herself') return preserveCaseReplace(m, 'himself');
-          return preserveCaseReplace(m, 'him');
-        })
-        .replace(/\b(cô ấy|chị ấy|nàng)\b/gi, (m) => preserveCaseReplace(m, 'anh ấy'));
+      out = replaceEnglishGenderPronouns(out, 'male').replace(
+        /\b(cô ấy|chị ấy|nàng)\b/gi,
+        (m) => preserveCaseReplace(m, 'anh ấy')
+      );
     } else if (settings.mcGender === 'neutral') {
-      out = out
-        .replace(/\b(she|her|hers|herself)\b/gi, (m) => {
-          const low = m.toLowerCase();
-          if (low === 'she') return preserveCaseReplace(m, 'they');
-          if (low === 'hers') return preserveCaseReplace(m, 'theirs');
-          if (low === 'herself') return preserveCaseReplace(m, 'themself');
-          return preserveCaseReplace(m, 'them');
-        })
-        .replace(/\b(cô ấy|chị ấy|nàng)\b/gi, (m) => preserveCaseReplace(m, 'họ'));
+      out = replaceEnglishGenderPronouns(out, 'neutral').replace(
+        /\b(cô ấy|chị ấy|nàng)\b/gi,
+        (m) => preserveCaseReplace(m, 'họ')
+      );
     }
   }
 
-  if (settings.nameVariantMode === 'hv' && variants?.pairs?.length) {
-    // Sort longer pairs first so "St. Pavlov Foundation" matches before shorter words
-    const pairs = [...variants.pairs].sort((a, b) => b.en.length - a.en.length);
-    for (const pair of pairs) {
-      if (!pair.en || !pair.hv || pair.en === pair.hv) continue;
-      const re = new RegExp(`\\b${escapeRegExp(pair.en)}\\b`, 'g');
-      out = out.replace(re, pair.hv);
+  if (settings.nameVariantMode === 'hv') {
+    if (compiled) {
+      for (const rule of compiled.rules) {
+        if (rule.enRegex) {
+          out = out.replace(rule.enRegex, rule.pair.hv);
+        }
+        if (rule.keyRegex) {
+          out = out.replace(rule.keyRegex, rule.pair.hv);
+        }
+      }
     }
   }
 
@@ -196,9 +307,10 @@ export function transformSpeakerDisplay(
   if (speakerId === 'vertin' && customMc && customMc.toLowerCase() !== 'vertin') {
     return customMc;
   }
-  if (settings.nameVariantMode === 'hv' && variants?.pairs?.length) {
-    const found = variants.pairs.find((p) => p.en.toLowerCase() === speakerName.toLowerCase());
-    if (found) return found.hv;
+  if (settings.nameVariantMode === 'hv') {
+    const compiled = getCompiledVariants(variants);
+    const hv = compiled?.byTermLower.get(speakerName.toLowerCase());
+    if (hv) return hv;
   }
   return speakerName;
 }

@@ -10,6 +10,7 @@ import {
   type FontSizeMode,
   type McGender,
   type ReaderMode,
+  type SubLangMode,
 } from '../stores/appStore';
 import type { LangCode } from '../types/story';
 
@@ -63,23 +64,44 @@ export function SettingsModal() {
         </div>
 
         <div class="mt-4 max-h-[70vh] space-y-5 overflow-y-auto pr-1">
-          {/* Language */}
-          <div>
-            <label htmlFor="setting-lang" class="block text-xs font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
-              Story Language
-            </label>
-            <select
-              id="setting-lang"
-              value={settings.lang}
-              onChange={(e) => updateSetting('lang', (e.target as HTMLSelectElement).value as LangCode)}
-              class="mt-1.5 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)]"
-            >
-              {LANGS.map((l) => (
-                <option key={l} value={l}>
-                  {LANG_LABELS[l].name}
-                </option>
-              ))}
-            </select>
+          {/* Language + Bilingual Sub-line */}
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="setting-lang" class="block text-xs font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
+                Story Language
+              </label>
+              <select
+                id="setting-lang"
+                value={settings.lang}
+                onChange={(e) => updateSetting('lang', (e.target as HTMLSelectElement).value as LangCode)}
+                class="mt-1.5 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)]"
+              >
+                {LANGS.map((l) => (
+                  <option key={l} value={l}>
+                    {LANG_LABELS[l].name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="setting-sub-lang" class="block text-xs font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
+                Bilingual Sub-line
+              </label>
+              <select
+                id="setting-sub-lang"
+                value={settings.subLang}
+                onChange={(e) => updateSetting('subLang', (e.target as HTMLSelectElement).value as SubLangMode)}
+                class="mt-1.5 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)]"
+              >
+                <option value="off">Off (Single language)</option>
+                {LANGS.map((l) => (
+                  <option key={l} value={l}>
+                    {LANG_LABELS[l].name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {/* MC Name + Gender */}

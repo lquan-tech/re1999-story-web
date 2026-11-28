@@ -5,6 +5,8 @@ import type {
   LangCode,
   NameVariants,
   Speaker,
+  StoryCategory,
+  StoryGroup,
   StoryIndex,
   StoryLine,
   StoryScene,
@@ -271,6 +273,83 @@ export function getLocalizedSpeakerName(speaker: Speaker | undefined, lang: Lang
     vi: speaker.nameVi,
   };
   return map[lang] || speaker.name || fallback || speaker.id;
+}
+
+export function getLocalizedCategoryLabel(cat: StoryCategory, lang: LangCode): string {
+  const map: Record<LangCode, string | undefined> = {
+    en: cat.label,
+    ja: cat.labelJp,
+    ko: cat.labelKo,
+    'zh-CN': cat.labelCn,
+    'zh-TW': cat.labelTw,
+    vi: cat.labelVi,
+  };
+  return map[lang] || cat.label;
+}
+
+export function getLocalizedGroupTitle(grp: StoryGroup, lang: LangCode): string {
+  const map: Record<LangCode, string | undefined> = {
+    en: grp.title,
+    ja: grp.titleJp,
+    ko: grp.title,
+    'zh-CN': grp.titleCn,
+    'zh-TW': grp.titleCn,
+    vi: grp.titleVi,
+  };
+  return map[lang] || grp.title;
+}
+
+export function chapterMatchesQuery(
+  ch: ChapterSummary,
+  queryLower: string,
+  speakersMap?: Record<string, Speaker> | null
+): boolean {
+  const speakerNames = speakersMap
+    ? ch.speakers
+        .slice(0, 20)
+        .map((sid) => {
+          const sp = speakersMap[sid];
+          return sp
+            ? [sp.name, sp.nameEn, sp.nameCn, sp.nameJa, sp.nameKo, sp.nameTw, sp.nameVi].filter(Boolean).join(' ')
+            : sid;
+        })
+        .join(' ')
+    : '';
+
+  const haystack = [
+    ch.id,
+    ch.title,
+    ch.titleEn,
+    ch.titleJp,
+    ch.titleKo,
+    ch.titleCn,
+    ch.titleTw,
+    ch.titleVi,
+    ch.synopsis,
+    ch.synopsisEn,
+    ch.synopsisJp,
+    ch.synopsisKo,
+    ch.synopsisCn,
+    ch.synopsisTw,
+    ch.synopsisVi,
+    speakerNames,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  return haystack.includes(queryLower);
+}
+
+export function matchSubLine(
+  line: StoryLine,
+  lineIdx: number,
+  subScene: StoryScene | undefined
+): StoryLine | undefined {
+  if (!subScene || !subScene.lines.length) return undefined;
+  const exact = subScene.lines.find((sl) => sl.lineId === line.lineId);
+  if (exact) return exact;
+  return subScene.lines[lineIdx];
 }
 
 export function flattenChapters(index: StoryIndex): Array<ChapterSummary & { categoryLabel: string; groupTitle: string }> {

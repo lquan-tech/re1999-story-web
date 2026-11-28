@@ -15,6 +15,7 @@ import collections
 import colorsys
 import csv
 import datetime as dt
+import difflib
 import hashlib
 import json
 import re
@@ -368,12 +369,21 @@ def parse_trail_chunk(title: str, chunk: str) -> dict[str, Any]:
             in_meta = False
         body_lines.append(l)
 
+    parsed_blocks = parse_blocks("\n".join(body_lines))
+    clean_title = unescape_md(title)
+    if (
+        parsed_blocks
+        and parsed_blocks[0].get("type") == "narration"
+        and parsed_blocks[0].get("text", "").strip().lower() == clean_title.strip().lower()
+    ):
+        parsed_blocks.pop(0)
+
     return {
-        "title": unescape_md(title),
+        "title": clean_title,
         "elementId": element_id,
         "action": action,
         "description": description,
-        "blocks": parse_blocks("\n".join(body_lines)),
+        "blocks": parsed_blocks,
     }
 
 
@@ -595,24 +605,111 @@ def split_blocks_into_scenes(
             }
         ], cgs
 
-    # Build chained scenes across forks
+    # Build chained scenes across forks without creating empty 0-line choice scenes
     scenes: list[dict[str, Any]] = []
     multi_fork_cursor = 0
+    seg_scene_ids: list[str] = []
 
+    # First pass: determine canonical scene IDs per segment and resolve merge / single-choice folding
     for seg_i, seg in enumerate(segments):
         is_first = seg_i == 0
         cur_scene_id = unit_id if is_first else f"{unit_id}-s{seg_i + 1}"
+        seg_scene_ids.append(cur_scene_id)
+
+    for seg_i, seg in enumerate(segments):
+        is_first = seg_i == 0
+        cur_scene_id = seg_scene_ids[seg_i]
         f_idx = seg["forkIdx"]
         options = seg["options"]
         has_next_seg = seg_i + 1 < len(segments)
-        after_fork_target = f"{unit_id}-s{seg_i + 2}" if has_next_seg else next_unit_id
+        after_fork_target = seg_scene_ids[seg_i + 1] if has_next_seg else next_unit_id
 
-        # Check if all non-final options are empty (shared outcome choices)
-        all_non_last_empty = len(options) >= 2 and all(len(o["blocks"]) == 0 for o in options[:-1])
+        # Rule 1: Single choice (`len(options) == 1`) is linear flow
+        if len(options) == 1:
+            opt = options[0]
+            if has_next_seg:
+                # Merge Choice 1's response lines directly into the start of the next segment
+                segments[seg_i + 1]["pre"] = list(opt["blocks"]) + list(segments[seg_i + 1]["pre"])
+                target_id = seg_scene_ids[seg_i + 1]
+                # Ensure cur_scene itself is not empty if pre is empty at root
+                cur_lines = make_lines(cur_scene_id, seg["pre"])
+                if not cur_lines:
+                    cur_lines = make_lines(cur_scene_id, [{"type": "section", "text": title}])
+                scenes.append({
+                    "id": cur_scene_id,
+                    "unitId": unit_id,
+                    "title": title,
+                    "synopsis": synopsis if is_first else "",
+                    "isUnitRoot": is_first,
+                    "isBranch": False,
+                    "isTrail": False,
+                    "nextSceneId": target_id,
+                    "lines": cur_lines,
+                    "choices": [{"index": opt["index"], "text": opt["text"], "targetSceneId": target_id}],
+                })
+                continue
+            else:
+                # Final fork of unit
+                if opt["blocks"]:
+                    b_id = f"{unit_id}-f{f_idx}-c{opt['index']}"
+                    cur_lines = make_lines(cur_scene_id, seg["pre"])
+                    if not cur_lines:
+                        cur_lines = make_lines(cur_scene_id, [{"type": "section", "text": title}])
+                    scenes.append({
+                        "id": cur_scene_id,
+                        "unitId": unit_id,
+                        "title": title,
+                        "synopsis": synopsis if is_first else "",
+                        "isUnitRoot": is_first,
+                        "isBranch": False,
+                        "isTrail": False,
+                        "nextSceneId": b_id,
+                        "lines": cur_lines,
+                        "choices": [{"index": opt["index"], "text": opt["text"], "targetSceneId": b_id}],
+                    })
+                    scenes.append({
+                        "id": b_id,
+                        "unitId": unit_id,
+                        "title": f"{title} — Choice {opt['index']}",
+                        "synopsis": "",
+                        "isUnitRoot": False,
+                        "isBranch": True,
+                        "branchIndex": opt["index"],
+                        "branchLabel": opt["text"],
+                        "isTrail": False,
+                        "nextSceneId": next_unit_id,
+                        "lines": make_lines(b_id, opt["blocks"]),
+                        "choices": [],
+                    })
+                else:
+                    target_id = next_unit_id or cur_scene_id
+                    cur_lines = make_lines(cur_scene_id, seg["pre"])
+                    if not cur_lines:
+                        cur_lines = make_lines(cur_scene_id, [{"type": "section", "text": title}])
+                    scenes.append({
+                        "id": cur_scene_id,
+                        "unitId": unit_id,
+                        "title": title,
+                        "synopsis": synopsis if is_first else "",
+                        "isUnitRoot": is_first,
+                        "isBranch": False,
+                        "isTrail": False,
+                        "nextSceneId": target_id if target_id != cur_scene_id else None,
+                        "lines": cur_lines,
+                        "choices": (
+                            [{"index": opt["index"], "text": opt["text"], "targetSceneId": target_id}]
+                            if next_unit_id
+                            else []
+                        ),
+                    })
+                continue
 
-        # Try client-body merge detection for multi-choice forks
+        # Multi-choice fork (`len(options) >= 2`)
+        all_non_last_empty = all(len(o["blocks"]) == 0 for o in options[:-1])
+
+        # Try client-body merge detection first
         merge_tail_blocks: list[dict[str, Any]] = []
-        if len(options) >= 2 and not all_non_last_empty and multi_fork_cursor < len(client_forks):
+        if not all_non_last_empty and multi_fork_cursor < len(client_forks):
             cf = client_forks[multi_fork_cursor]
             multi_fork_cursor += 1
             if len(cf["branches"]) == len(options) and cf["hasContinuationAfter"]:
@@ -622,7 +719,37 @@ def split_blocks_into_scenes(
                     merge_tail_blocks = last_blocks[last_branch_len:]
                     options[-1]["blocks"] = last_blocks[:last_branch_len]
 
-        merge_scene_id = f"{unit_id}-f{f_idx}-merge" if merge_tail_blocks else None
+        # Rule 3a: Prevent options[-1]["blocks"] from swallowing section/title_card
+        if not all_non_last_empty and not merge_tail_blocks and options[-1]["blocks"]:
+            last_blks = options[-1]["blocks"]
+            for b_i, blk in enumerate(last_blks):
+                if blk.get("type") in ("section", "title_card"):
+                    merge_tail_blocks = last_blks[b_i:]
+                    options[-1]["blocks"] = last_blks[:b_i]
+                    break
+
+        # Rule 3b: Text convergence detection (anchor line from earlier option repeated in last option)
+        if not all_non_last_empty and not merge_tail_blocks and options[-1]["blocks"]:
+            last_blks = options[-1]["blocks"]
+            anchors = [
+                o["blocks"][-1].get("text", "").strip()
+                for o in options[:-1]
+                if o["blocks"] and len(o["blocks"][-1].get("text", "").strip()) >= 12
+            ]
+            if anchors:
+                for b_i, blk in enumerate(last_blks):
+                    txt = blk.get("text", "").strip()
+                    if txt in anchors and b_i + 1 < len(last_blks):
+                        merge_tail_blocks = last_blks[b_i + 1:]
+                        options[-1]["blocks"] = last_blks[:b_i + 1]
+                        break
+
+        # Rule 2: If has_next_seg, fold merge_tail_blocks directly into segments[seg_i + 1]["pre"]
+        if merge_tail_blocks and has_next_seg:
+            segments[seg_i + 1]["pre"] = list(merge_tail_blocks) + list(segments[seg_i + 1]["pre"])
+            merge_tail_blocks = []
+
+        merge_scene_id = f"{unit_id}-f{f_idx}-merge" if (merge_tail_blocks and not has_next_seg) else None
 
         choices_out: list[dict[str, Any]] = []
         branch_scenes: list[dict[str, Any]] = []
@@ -650,18 +777,47 @@ def split_blocks_into_scenes(
                 "choices": [],
             })
         else:
-            last_branch_id = f"{unit_id}-f{f_idx}-c{options[-1]['index']}"
-            for o_idx, o in enumerate(options):
+            non_empty_indices = [o["index"] for o in options if o["blocks"]]
+            for o in options:
+                if not o["blocks"]:
+                    # Empty choice branch points directly forward instead of creating a 0-line dead branch
+                    direct_target = merge_scene_id or after_fork_target
+                    if direct_target:
+                        choices_out.append({
+                            "index": o["index"],
+                            "text": o["text"],
+                            "targetSceneId": direct_target,
+                        })
+                    else:
+                        b_id = f"{unit_id}-f{f_idx}-c{o['index']}"
+                        choices_out.append({
+                            "index": o["index"],
+                            "text": o["text"],
+                            "targetSceneId": b_id,
+                        })
+                        branch_scenes.append({
+                            "id": b_id,
+                            "unitId": unit_id,
+                            "title": f"{title} — Choice {o['index']}",
+                            "synopsis": "",
+                            "isUnitRoot": False,
+                            "isBranch": True,
+                            "branchIndex": o["index"],
+                            "branchLabel": o["text"],
+                            "isTrail": False,
+                            "nextSceneId": None,
+                            "lines": make_lines(b_id, [{"type": "narration", "text": o["text"]}]),
+                            "choices": [],
+                        })
+                    continue
+
                 b_id = f"{unit_id}-f{f_idx}-c{o['index']}"
                 choices_out.append({
                     "index": o["index"],
                     "text": o["text"],
                     "targetSceneId": b_id,
                 })
-                if merge_scene_id:
-                    b_next = merge_scene_id
-                else:
-                    b_next = after_fork_target
+                b_next = merge_scene_id or after_fork_target
                 branch_scenes.append({
                     "id": b_id,
                     "unitId": unit_id,
@@ -674,9 +830,9 @@ def split_blocks_into_scenes(
                     "isTrail": False,
                     "nextSceneId": b_next,
                     "siblingBranchIds": [
-                        f"{unit_id}-f{f_idx}-c{other['index']}"
-                        for other in options
-                        if other["index"] != o["index"]
+                        f"{unit_id}-f{f_idx}-c{other_idx}"
+                        for other_idx in non_empty_indices
+                        if other_idx != o["index"]
                     ],
                     "lines": make_lines(b_id, o["blocks"]),
                     "choices": [],
@@ -696,6 +852,11 @@ def split_blocks_into_scenes(
                     "choices": [],
                 })
 
+        cur_lines = make_lines(cur_scene_id, seg["pre"])
+        if not cur_lines and choices_out:
+            # Ensure invariant: zero empty scenes with choices (attach scene header cue)
+            cur_lines = make_lines(cur_scene_id, [{"type": "section", "text": title}])
+
         scenes.append({
             "id": cur_scene_id,
             "unitId": unit_id,
@@ -705,7 +866,7 @@ def split_blocks_into_scenes(
             "isBranch": False,
             "isTrail": False,
             "nextSceneId": choices_out[0]["targetSceneId"] if choices_out else after_fork_target,
-            "lines": make_lines(cur_scene_id, seg["pre"]),
+            "lines": cur_lines,
             "choices": choices_out,
         })
         scenes.extend(branch_scenes)
@@ -746,6 +907,13 @@ def assign_group(cat: str, cid: str, order_idx: int) -> tuple[str, dict[str, str
                 "titleVi": "Phần II · Apeiron & Ngôi Sao",
                 "titleJp": "第2部 · アペイロンと星",
                 "titleCn": "第二幕 · 阿派朗与星",
+            }
+        if 900002 <= num <= 900029:
+            return "mainline-subplots", {
+                "title": "Mainline Subplots & Vignettes",
+                "titleVi": "Ngoại Truyện Chính Tuyến",
+                "titleJp": "メインストーリー外伝",
+                "titleCn": "主线外传与短篇",
             }
         return "mainline-act3", {
             "title": "Act III · Across the Storm",
@@ -828,25 +996,36 @@ def build_name_variants(version: str) -> dict[str, Any]:
     """Generate starter EN <-> Hán-Việt / Vietnamese glossary pairs for proper noun toggling."""
     pairs = [
         {"en": "Timekeeper", "hv": "Người Giữ Thời Gian", "kind": "title", "key": "司辰"},
+        {"en": "Vertin", "hv": "Tư Thần (Vertin)", "kind": "character", "key": "维尔汀"},
         {"en": "The Storm", "hv": "Cơn Bão", "kind": "term", "key": "暴雨"},
-        {"en": "Arcanist", "hv": "Nhà Phép", "kind": "term", "key": "神秘学家"},
-        {"en": "St. Pavlov Foundation", "hv": "Quỹ St. Pavlov", "kind": "org", "key": "圣洛夫基金会"},
-        {"en": "Manus Vindictae", "hv": "Bàn Tay Báo Thù", "kind": "org", "key": "重塑之手"},
-        {"en": "Regulus", "hv": "Tinh Đề", "kind": "character", "key": "星锑"},
-        {"en": "Sonetto", "hv": "Thập Tứ Hành Thi", "kind": "character", "key": "十四行诗"},
-        {"en": "Lilya", "hv": "Hồng Nỗ Tiễn", "kind": "character", "key": "红弩箭"},
-        {"en": "Druvis III", "hv": "Hòe Nhược Đệ Tam", "kind": "character", "key": "槲寄生"},
+        {"en": "Arcanist", "hv": "Thần Bí Học Gia", "kind": "term", "key": "神秘学家"},
+        {"en": "arcanist", "hv": "thần bí học gia", "kind": "term", "key": "神秘学家"},
+        {"en": "St. Pavlov Foundation", "hv": "Quỹ Thánh Pavlov", "kind": "org", "key": "圣洛夫基金会"},
+        {"en": "Foundation", "hv": "Tổ Chức Quỹ", "kind": "org", "key": "基金会"},
+        {"en": "Manus Vindictae", "hv": "Trọng Tổ Chi Thủ", "kind": "org", "key": "重塑之手"},
+        {"en": "Laplace", "hv": "Viện Laplace", "kind": "org", "key": "拉普拉斯"},
+        {"en": "Zeno", "hv": "Quân Đoàn Zeno", "kind": "org", "key": "芝诺"},
+        {"en": "Uluru", "hv": "Uluru (Ô Lỗ Lỗ)", "kind": "location", "key": "乌卢鲁"},
+        {"en": "Apeiron", "hv": "A Phái Lãng (Apeiron)", "kind": "location", "key": "阿派朗"},
+        {"en": "Regulus", "hv": "Tinh Đề (Regulus)", "kind": "character", "key": "星锑"},
+        {"en": "Sonetto", "hv": "Thập Tứ Hành Thi (Sonetto)", "kind": "character", "key": "十四行诗"},
+        {"en": "Lilya", "hv": "Hồng Nỗ Tiễn (Lilya)", "kind": "character", "key": "红弩箭"},
+        {"en": "Druvis III", "hv": "Hộc Ký Sinh (Druvis III)", "kind": "character", "key": "槲寄生"},
+        {"en": "Bkornblume", "hv": "Bá Lâm Dĩ Đông (Bkornblume)", "kind": "character", "key": "柏林以东"},
         {"en": "Windsong", "hv": "Bắc Phương Tiếu Ca", "kind": "character", "key": "北方哨歌"},
         {"en": "Enigma", "hv": "Ách Mê", "kind": "character", "key": "哑谜"},
         {"en": "Jiu Niangzi", "hv": "Cửu Nương Tử", "kind": "character", "key": "曲娘"},
         {"en": "Liang Yue", "hv": "Lương Nguyệt", "kind": "character", "key": "梁月"},
         {"en": "Getian", "hv": "Cát Thiên", "kind": "character", "key": "葛天"},
-        {"en": "Yenisei", "hv": "Diệp Ni Tái", "kind": "character", "key": "塞梅尔维斯"},
+        {"en": "Yenisei", "hv": "Diệp Ni Tái", "kind": "character", "key": "叶尼塞"},
+        {"en": "Semmelweis", "hv": "Semmelweis", "kind": "character", "key": "塞梅尔维斯"},
         {"en": "Spathodea", "hv": "Khả Nhiên Điểm", "kind": "character", "key": "可燃点"},
         {"en": "Kaalaa Baunaa", "hv": "Già La Ba Na", "kind": "character", "key": "伽菈波那"},
         {"en": "Shamane", "hv": "Tông Mao Sa Lịch", "kind": "character", "key": "鬃毛沙砾"},
-        {"en": "Bkornblume", "hv": "Thỉ Xa Cúc", "kind": "character", "key": "柏林以东"},
-        {"en": "Apeiron", "hv": "A Phái Lãng", "kind": "location", "key": "阿派朗"},
+        {"en": "Matilda", "hv": "Mã Đế Nhĩ Đạt (Matilda)", "kind": "character", "key": "玛蒂尔达"},
+        {"en": "Sotheby", "hv": "Tô Phù Bỉ (Sotheby)", "kind": "character", "key": "苏芙比"},
+        {"en": "Madam Z", "hv": "Bà Z", "kind": "character", "key": "Z女士"},
+        {"en": "Tooth Fairy", "hv": "Tiên Răng", "kind": "character", "key": "牙仙"},
     ]
     # Also import from sibling ../re1999-vi/glossary if present
     glossary_terms = Path(__file__).resolve().parents[2] / "re1999-vi" / "glossary" / "terms.csv"
@@ -929,48 +1108,92 @@ def build_full_compendium(compendium_dir: Path, out_dir: Path) -> None:
             "trails": tr_sum,
         }
 
-    # 2. Build cross-language speaker alignment table
+    # 2. Build cross-language speaker alignment table (Pass 1: exact episodes/trails + segment runs, Pass 2: SequenceMatcher anchors)
     speaker_votes: dict[str, dict[str, collections.Counter[str]]] = collections.defaultdict(
         lambda: collections.defaultdict(collections.Counter)
     )
-    en_speaker_line_counts: collections.Counter[str] = collections.Counter()
-    en_speaker_chapters: dict[str, set[str]] = collections.defaultdict(set)
 
+    def split_speaker_runs(blocks: list[dict[str, Any]]) -> list[list[str]]:
+        runs: list[list[str]] = [[]]
+        for b in blocks:
+            if b["type"] in ("choice", "section", "title_card"):
+                if runs[-1]:
+                    runs.append([])
+            elif b["type"] == "dialogue" and b.get("speaker"):
+                runs[-1].append(b["speaker"])
+        return [r for r in runs if r]
+
+    def get_block_pairs_for_lang(en_ch: dict[str, Any], other_ch: dict[str, Any]) -> list[tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
+        pairs: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = []
+        other_eps = {e["id"]: e for e in other_ch["episodes"]}
+        for ee in en_ch["episodes"]:
+            oe = other_eps.get(ee["id"])
+            if not oe:
+                continue
+            pairs.append((ee["blocks"], oe["blocks"]))
+            en_trails = ee["trails"]
+            o_trails = oe["trails"]
+            o_by_elem = {t["elementId"]: t for t in o_trails if t.get("elementId")}
+            for t_idx, et in enumerate(en_trails):
+                ot = o_by_elem.get(et.get("elementId", ""))
+                if not ot and len(en_trails) == len(o_trails):
+                    ot = o_trails[t_idx]
+                if ot:
+                    pairs.append((et["blocks"], ot["blocks"]))
+        return pairs
+
+    def vote_from_lists(en_spks: list[str], o_spks: list[str], lang: str) -> None:
+        if len(en_spks) == len(o_spks) and en_spks:
+            for es, os_ in zip(en_spks, o_spks):
+                speaker_votes[es][lang][os_] += 1
+
+    # Pass 1: Exact episode/trail dialogue sequences & exact segment runs between choices/sections
+    mismatched_pairs: list[tuple[str, list[str], list[str]]] = []
     for (cat, cid), en_ch in parsed_by_lang["en"].items():
-        en_eps = {e["id"]: e for e in en_ch["episodes"]}
         for lang in ("ja", "ko", "zh-CN", "zh-TW"):
             other_ch = parsed_by_lang[lang].get((cat, cid))
             if not other_ch:
                 continue
-            other_eps = {e["id"]: e for e in other_ch["episodes"]}
-            for eid, ee in en_eps.items():
-                en_spks = [b["speaker"] for b in ee["blocks"] if b["type"] == "dialogue" and b.get("speaker")]
-                if lang == "ja":
-                    for s in en_spks:
-                        en_speaker_line_counts[s] += 1
-                        en_speaker_chapters[s].add(cid)
-                oe = other_eps.get(eid)
-                if not oe:
+            for e_blks, o_blks in get_block_pairs_for_lang(en_ch, other_ch):
+                en_spks = [b["speaker"] for b in e_blks if b["type"] == "dialogue" and b.get("speaker")]
+                o_spks = [b["speaker"] for b in o_blks if b["type"] == "dialogue" and b.get("speaker")]
+                if not en_spks or not o_spks:
                     continue
-                o_spks = [b["speaker"] for b in oe["blocks"] if b["type"] == "dialogue" and b.get("speaker")]
-                if len(en_spks) == len(o_spks) and en_spks:
-                    for es, os_ in zip(en_spks, o_spks):
-                        speaker_votes[es][lang][os_] += 1
+                if len(en_spks) == len(o_spks):
+                    vote_from_lists(en_spks, o_spks, lang)
+                else:
+                    en_runs = split_speaker_runs(e_blks)
+                    o_runs = split_speaker_runs(o_blks)
+                    if len(en_runs) == len(o_runs):
+                        for er, or_ in zip(en_runs, o_runs):
+                            if len(er) == len(or_):
+                                vote_from_lists(er, or_, lang)
+                            else:
+                                mismatched_pairs.append((lang, er, or_))
+                    else:
+                        mismatched_pairs.append((lang, en_spks, o_spks))
 
-    # Also tally EN speakers in episodes without JA counterpart (e.g. EN-only 900024)
-    if not en_speaker_line_counts:
-        pass
-    for (cat, cid), en_ch in parsed_by_lang["en"].items():
-        for ee in en_ch["episodes"]:
-            for b in ee["blocks"]:
-                if b["type"] == "dialogue" and b.get("speaker"):
-                    s = b["speaker"]
-                    if cid not in en_speaker_chapters[s]:
-                        en_speaker_chapters[s].add(cid)
+    # Pass 2: Use Pass-1 high-confidence mappings as anchors in SequenceMatcher for mismatched lengths
+    pass1_rev: dict[str, dict[str, str]] = {l: {} for l in ("ja", "ko", "zh-CN", "zh-TW")}
+    for en_name, by_l in speaker_votes.items():
+        for l, cnt in by_l.items():
+            if cnt:
+                top_loc, top_c = cnt.most_common(1)[0]
+                if top_c >= 1:
+                    pass1_rev[l].setdefault(top_loc, en_name)
+
+    for lang, er, or_ in mismatched_pairs:
+        en_toks = [f"={s}" for s in er]
+        o_toks = [f"={pass1_rev[lang][s]}" if s in pass1_rev[lang] else f"?{s}" for s in or_]
+        sm = difflib.SequenceMatcher(None, en_toks, o_toks, autojunk=False)
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag == "replace" and (i2 - i1) == (j2 - j1) and (i2 - i1) <= 6:
+                for es, os_ in zip(er[i1:i2], or_[j1:j2]):
+                    speaker_votes[es][lang][os_] += 1
 
     # Recount EN speaker lines accurately across ALL EN episodes + trails
-    en_speaker_line_counts.clear()
-    en_speaker_chapters.clear()
+    en_speaker_line_counts: collections.Counter[str] = collections.Counter()
+    en_speaker_chapters: dict[str, set[str]] = collections.defaultdict(set)
     for (cat, cid), en_ch in parsed_by_lang["en"].items():
         for ee in en_ch["episodes"]:
             for b in ee["blocks"]:
@@ -1187,6 +1410,8 @@ def build_full_compendium(compendium_dir: Path, out_dir: Path) -> None:
     total_lines = 0
     categories_out: list[dict[str, Any]] = []
     total_groups = 0
+    real_speaker_lines: collections.Counter[str] = collections.Counter()
+    real_speaker_chapters: dict[str, set[str]] = collections.defaultdict(set)
 
     for cat in CATEGORY_ORDER:
         items = cat_chapters_ordered[cat]
@@ -1201,12 +1426,43 @@ def build_full_compendium(compendium_dir: Path, out_dir: Path) -> None:
 
             # Build per-language payloads
             lang_payloads: dict[str, dict[str, Any]] = {}
+            union_speakers: list[str] = []
+            union_seen: set[str] = set()
+            lang_speaker_lines: dict[str, collections.Counter[str]] = {}
+
             for l in avail_langs:
-                lang_payloads[l] = build_chapter_payload(
+                payload = build_chapter_payload(
                     l, parsed_by_lang[l][(cat, cid)], cat, gid, prev_id, next_id, avail_langs
                 )
-                # Write i18n/<lang>/<id>.json with scene metadata (no duplicate line text) + lines array
+                lang_payloads[l] = payload
+                cnt_l: collections.Counter[str] = collections.Counter()
+                for sc in payload["scenes"]:
+                    for ln in sc["lines"]:
+                        if ln.get("speakerId"):
+                            cnt_l[ln["speakerId"]] += 1
+                lang_speaker_lines[l] = cnt_l
+                for sid in payload["speakers"]:
+                    if sid not in union_seen:
+                        union_seen.add(sid)
+                        union_speakers.append(sid)
+
+            # Update base payload speakers with cross-language union and tally speaker metrics accurately
+            base_payload = lang_payloads[base_lang]
+            base_payload["speakers"] = union_speakers
+            base_cnt = lang_speaker_lines[base_lang]
+            for sid in union_speakers:
+                real_speaker_chapters[sid].add(cid)
+                if base_cnt[sid] > 0:
+                    real_speaker_lines[sid] += base_cnt[sid]
+                else:
+                    # Speaker only appears in a non-base language variant of this chapter
+                    real_speaker_lines[sid] += max(
+                        (lang_speaker_lines[l][sid] for l in avail_langs), default=1
+                    )
+
+            for l in avail_langs:
                 p_data = lang_payloads[l]
+                p_data["speakers"] = union_speakers
                 flat_lines = []
                 i18n_scenes = []
                 for sc in p_data["scenes"]:
@@ -1238,7 +1494,6 @@ def build_full_compendium(compendium_dir: Path, out_dir: Path) -> None:
                     encoding="utf-8",
                 )
 
-            base_payload = lang_payloads[base_lang]
             (chapters_out_dir / f"{cid}.json").write_text(
                 json.dumps(base_payload, ensure_ascii=False, separators=(",", ":")),
                 encoding="utf-8",
@@ -1296,7 +1551,7 @@ def build_full_compendium(compendium_dir: Path, out_dir: Path) -> None:
                 "hasTw": "zh-TW" in lang_payloads,
                 "hasVi": False,
                 "languages": avail_langs,
-                "speakers": base_payload["speakers"],
+                "speakers": union_speakers,
             })
             groups_map[gid]["chapterCount"] += 1
 
@@ -1316,11 +1571,17 @@ def build_full_compendium(compendium_dir: Path, out_dir: Path) -> None:
             "groups": groups_list,
         })
 
-    # Recount CN-only speaker lines/chapters where needed
+    # Reconcile speaker metrics accurately across ALL languages & chapters and remove any unused entries
+    final_speakers_db: dict[str, dict[str, Any]] = {}
     for sid, sinfo in speakers_db.items():
-        if sinfo["lineCount"] == 0:
-            sinfo["lineCount"] = 1
-            sinfo["chapterCount"] = 1
+        ch_count = len(real_speaker_chapters.get(sid, set()))
+        ln_count = real_speaker_lines.get(sid, 0)
+        if ch_count > 0 and ln_count > 0:
+            sinfo["lineCount"] = ln_count
+            sinfo["chapterCount"] = ch_count
+            sinfo["isImportant"] = ln_count >= 50 or ch_count >= 3
+            final_speakers_db[sid] = sinfo
+    speakers_db = final_speakers_db
 
     commit_hash = get_git_commit(compendium_dir)
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
@@ -1388,6 +1649,10 @@ def build_full_compendium(compendium_dir: Path, out_dir: Path) -> None:
         f"  totalStoryUnitsAcrossLangs={total_units_all_langs}, totalTrailsAcrossLangs={total_trails_all_langs}\n"
         f"  scenes={total_scenes}, lines={total_lines}, speakers={len(speakers_db)}"
     )
+
+    # Generate built-in VI sample translation for Prologue 301 & patch story_index/vi status
+    from build_vi_sample import build_vi_301
+    build_vi_301(out_dir)
 
 
 def resolve_default_compendium() -> Path | None:

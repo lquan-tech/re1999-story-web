@@ -1,6 +1,12 @@
 import { useMemo, useState } from 'preact/hooks';
 import { useStore } from '@nanostores/preact';
-import { flattenChapters, getLocalizedChapterSummary } from '../lib/dataClient';
+import {
+  chapterMatchesQuery,
+  flattenChapters,
+  getLocalizedCategoryLabel,
+  getLocalizedChapterSummary,
+  getLocalizedGroupTitle,
+} from '../lib/dataClient';
 import { $progress, $settings } from '../stores/appStore';
 import type { Speaker, StoryIndex } from '../types/story';
 import { ChapterCard } from './ChapterCard';
@@ -37,30 +43,14 @@ export function HomeView({ index, speakers, onNavigate }: HomeViewProps) {
         if (!q) return cat;
         const groups = cat.groups
           .map((grp) => {
-            const chapters = grp.chapters.filter((ch) => {
-              const haystack = [
-                ch.id,
-                ch.title,
-                ch.titleEn,
-                ch.titleJp,
-                ch.titleKo,
-                ch.titleCn,
-                ch.titleTw,
-                ch.synopsis,
-                ch.synopsisCn,
-              ]
-                .filter(Boolean)
-                .join(' ')
-                .toLowerCase();
-              return haystack.includes(q);
-            });
+            const chapters = grp.chapters.filter((ch) => chapterMatchesQuery(ch, q, speakers));
             return { ...grp, chapters };
           })
           .filter((g) => g.chapters.length > 0);
         return { ...cat, groups };
       })
       .filter((c) => c.groups.length > 0);
-  }, [index, selectedCat, searchQuery]);
+  }, [index, selectedCat, searchQuery, speakers]);
 
   const handleLink = (e: Event, path: string) => {
     if (onNavigate) {
@@ -195,7 +185,7 @@ export function HomeView({ index, speakers, onNavigate }: HomeViewProps) {
                     : 'border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-brass)]'
                 }`}
               >
-                {cat.label} ({cat.chapterCount})
+                {getLocalizedCategoryLabel(cat, settings.lang)} ({cat.chapterCount})
               </button>
             ))}
           </div>
@@ -250,7 +240,7 @@ export function HomeView({ index, speakers, onNavigate }: HomeViewProps) {
               <div class="flex items-baseline justify-between border-b border-[var(--border-hairline)] pb-2">
                 <div>
                   <h2 id={`cat-${cat.id}`} class="font-display text-2xl font-bold text-[var(--text-primary)]">
-                    {cat.label}
+                    {getLocalizedCategoryLabel(cat, settings.lang)}
                   </h2>
                   <p class="text-xs text-[var(--text-muted)]">
                     {cat.labelVi} · {cat.labelJp} · {cat.labelCn}
@@ -265,14 +255,14 @@ export function HomeView({ index, speakers, onNavigate }: HomeViewProps) {
                 {cat.groups.map((grp) => (
                   <div key={grp.id} class="space-y-3">
                     <h3 class="font-mono-meta text-xs font-semibold tracking-wider text-[var(--accent-brass)] uppercase">
-                      {grp.title}
+                      {getLocalizedGroupTitle(grp, settings.lang)}
                     </h3>
                     <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                       {grp.chapters.map((ch) => (
                         <ChapterCard
                           key={ch.id}
                           chapter={ch}
-                          categoryLabel={cat.label}
+                          categoryLabel={getLocalizedCategoryLabel(cat, settings.lang)}
                           speakersMap={speakers}
                           onNavigate={onNavigate}
                         />

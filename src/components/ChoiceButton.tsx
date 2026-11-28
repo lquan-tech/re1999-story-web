@@ -3,11 +3,12 @@ import type { StoryChoice } from '../types/story';
 interface ChoiceButtonProps {
   choice: StoryChoice;
   displayText: string;
+  subText?: string | null;
   visited?: boolean;
   onSelect: (choice: StoryChoice) => void;
 }
 
-export function ChoiceButton({ choice, displayText, visited = false, onSelect }: ChoiceButtonProps) {
+export function ChoiceButton({ choice, displayText, subText, visited = false, onSelect }: ChoiceButtonProps) {
   return (
     <button
       type="button"
@@ -17,8 +18,15 @@ export function ChoiceButton({ choice, displayText, visited = false, onSelect }:
       <span class="font-mono-meta flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border-brass)] bg-[var(--bg-elevated)] text-xs font-bold text-[var(--accent-brass)] group-hover:bg-[var(--accent-brass)] group-hover:text-[#121110]">
         {choice.index}
       </span>
-      <span class="flex-1 text-sm font-medium text-[var(--text-primary)]">
-        {displayText}
+      <span class="min-w-0 flex-1">
+        <span class="block text-sm font-medium text-[var(--text-primary)]">
+          {displayText}
+        </span>
+        {subText && (
+          <span class="mt-0.5 block text-xs text-[var(--text-muted)]">
+            {subText}
+          </span>
+        )}
       </span>
       {visited && (
         <span class="font-mono-meta rounded px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">

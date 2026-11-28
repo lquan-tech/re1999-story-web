@@ -46,11 +46,18 @@ export function ChapterCard({ chapter, categoryLabel, speakersMap, onNavigate }:
               <span class="text-[11px] font-medium text-[var(--text-muted)]">{categoryLabel}</span>
             )}
           </div>
-          {saved && (
-            <span class="font-mono-meta rounded-full bg-[var(--accent-crimson)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-crimson)]">
-              Resume
-            </span>
-          )}
+          <div class="flex items-center gap-1.5">
+            {chapter.hasVi && (
+              <span class="font-mono-meta rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500">
+                VI
+              </span>
+            )}
+            {saved && (
+              <span class="font-mono-meta rounded-full bg-[var(--accent-crimson)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-crimson)]">
+                Resume
+              </span>
+            )}
+          </div>
         </div>
 
         <h3 class="font-display mt-2.5 text-xl font-bold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-brass)]">

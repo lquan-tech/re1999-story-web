@@ -10,6 +10,7 @@ import { SpeakerAvatar } from './SpeakerAvatar';
 
 interface DialogueLineProps {
   line: StoryLine;
+  subText?: string | null;
   speakers: Record<string, Speaker> | null;
   variants: NameVariants | null;
   onSelectImage?: (cgId: string, url: string, caption: string) => void;
@@ -24,6 +25,7 @@ const FONT_SCALE = {
 
 export function DialogueLine({
   line,
+  subText,
   speakers,
   variants,
   onSelectImage,
@@ -33,13 +35,14 @@ export function DialogueLine({
   const textSizeClass = FONT_SCALE[settings.fontSize];
 
   const speaker = line.speakerId ? speakers?.[line.speakerId] : undefined;
-  const isMc = line.speakerId === 'vertin';
+  const isNarrationLine = line.type === 'narration' || line.type === 'quote' || !line.speakerId;
   const rawSpeakerName =
     line.speakerName || (line.speakerId ? getLocalizedSpeakerName(speaker, settings.lang) : '');
   const displaySpeaker = rawSpeakerName
     ? transformSpeakerDisplay(rawSpeakerName, line.speakerId, settings, variants)
     : '';
-  const displayText = transformStoryText(line.text, settings, variants, { isMcLine: isMc });
+  const displayText = transformStoryText(line.text, settings, variants, { isNarration: isNarrationLine });
+  const displaySubText = subText ? transformStoryText(subText, settings, variants, { isNarration: isNarrationLine }) : null;
 
   const handleSpeakerNav = (e: Event) => {
     if (onNavigate && line.speakerId) {
@@ -76,6 +79,11 @@ export function DialogueLine({
     return (
       <blockquote class={`my-2.5 border-l-2 border-[var(--accent-brass)]/60 bg-[var(--bg-surface)]/70 py-2 pr-3 pl-4 italic text-[var(--text-secondary)] ${textSizeClass}`}>
         <span class="whitespace-pre-line">{displayText}</span>
+        {displaySubText && (
+          <div class="mt-1 whitespace-pre-line text-xs not-italic text-[var(--text-muted)]">
+            {displaySubText}
+          </div>
+        )}
       </blockquote>
     );
   }
@@ -107,9 +115,16 @@ export function DialogueLine({
 
   if (line.type === 'narration' || !line.speakerId) {
     return (
-      <p class={`my-2.5 whitespace-pre-line text-[var(--text-secondary)] ${textSizeClass}`}>
-        {displayText}
-      </p>
+      <div class="my-2.5">
+        <p class={`whitespace-pre-line text-[var(--text-secondary)] ${textSizeClass}`}>
+          {displayText}
+        </p>
+        {displaySubText && (
+          <p class="mt-1 whitespace-pre-line text-xs leading-relaxed text-[var(--text-muted)]">
+            {displaySubText}
+          </p>
+        )}
+      </div>
     );
   }
 
@@ -156,6 +171,11 @@ export function DialogueLine({
         <p class={`mt-0.5 whitespace-pre-line text-[var(--text-primary)] ${textSizeClass}`}>
           {displayText}
         </p>
+        {displaySubText && (
+          <p class="mt-1 whitespace-pre-line text-xs leading-relaxed text-[var(--text-muted)]">
+            {displaySubText}
+          </p>
+        )}
       </div>
     </div>
   );

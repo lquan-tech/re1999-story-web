@@ -77,9 +77,34 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
       });
   }, []);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const base = 'Reverse: 1999 Story Archive';
+    if (route.kind === 'chapter' && route.id) {
+      let chTitle = `#${route.id}`;
+      if (index) {
+        for (const cat of index.categories) {
+          for (const grp of cat.groups) {
+            const found = grp.chapters.find((c) => c.id === route.id);
+            if (found) {
+              chTitle = `${found.title} (#${found.id})`;
+              break;
+            }
+          }
+        }
+      }
+      document.title = `${chTitle} — ${base}`;
+    } else if (route.kind === 'speaker') {
+      const spName = route.id && speakers?.[route.id]?.name;
+      document.title = spName ? `${spName} — Speakers — ${base}` : `Speakers — ${base}`;
+    } else {
+      document.title = base;
+    }
+  }, [route.kind, route.id, index, speakers]);
+
   const navigate = (nextPath: string) => {
     if (typeof window === 'undefined') return;
-    if (window.location.pathname !== nextPath) {
+    if (window.location.pathname + window.location.search !== nextPath) {
       window.history.pushState({}, '', nextPath);
     }
     setRoute(parseLocation());
@@ -93,6 +118,7 @@ export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
       <div class="mx-auto flex w-full max-w-[1440px] flex-1">
         <Sidebar
           index={index}
+          speakers={speakers}
           activeChapterId={route.kind === 'chapter' ? route.id : undefined}
           onNavigate={navigate}
         />

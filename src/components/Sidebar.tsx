@@ -1,16 +1,22 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useStore } from '@nanostores/preact';
-import { getLocalizedChapterSummary } from '../lib/dataClient';
+import {
+  chapterMatchesQuery,
+  getLocalizedCategoryLabel,
+  getLocalizedChapterSummary,
+  getLocalizedGroupTitle,
+} from '../lib/dataClient';
 import { $isSidebarOpen, $settings } from '../stores/appStore';
-import type { StoryIndex } from '../types/story';
+import type { Speaker, StoryIndex } from '../types/story';
 
 interface SidebarProps {
   index: StoryIndex | null;
+  speakers?: Record<string, Speaker> | null;
   activeChapterId?: string;
   onNavigate?: (path: string) => void;
 }
 
-export function Sidebar({ index, activeChapterId, onNavigate }: SidebarProps) {
+export function Sidebar({ index, speakers, activeChapterId, onNavigate }: SidebarProps) {
   const settings = useStore($settings);
   const isOpen = useStore($isSidebarOpen);
   const [query, setQuery] = useState('');
@@ -38,30 +44,14 @@ export function Sidebar({ index, activeChapterId, onNavigate }: SidebarProps) {
       .map((cat) => {
         const groups = cat.groups
           .map((grp) => {
-            const chapters = grp.chapters.filter((ch) => {
-              const fields = [
-                ch.id,
-                ch.title,
-                ch.titleEn,
-                ch.titleJp,
-                ch.titleKo,
-                ch.titleCn,
-                ch.titleTw,
-                ch.synopsis,
-                ch.synopsisCn,
-              ]
-                .filter(Boolean)
-                .join(' ')
-                .toLowerCase();
-              return fields.includes(trimmed);
-            });
+            const chapters = grp.chapters.filter((ch) => chapterMatchesQuery(ch, trimmed, speakers));
             return { ...grp, chapters };
           })
           .filter((g) => g.chapters.length > 0);
         return { ...cat, groups };
       })
       .filter((c) => c.groups.length > 0);
-  }, [index, trimmed]);
+  }, [index, trimmed, speakers]);
 
   const toggleCat = (id: string) => {
     setExpandedCats((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -139,7 +129,7 @@ export function Sidebar({ index, activeChapterId, onNavigate }: SidebarProps) {
                     aria-expanded={isExpanded}
                     class="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-semibold text-[var(--text-primary)] hover:text-[var(--accent-brass)]"
                   >
-                    <span>{cat.label}</span>
+                    <span>{getLocalizedCategoryLabel(cat, settings.lang)}</span>
                     <span class="font-mono-meta text-[10px] text-[var(--text-muted)]">
                       {cat.groups.reduce((acc, g) => acc + g.chapters.length, 0)} {isExpanded ? '▾' : '▸'}
                     </span>
@@ -150,7 +140,7 @@ export function Sidebar({ index, activeChapterId, onNavigate }: SidebarProps) {
                       {cat.groups.map((grp) => (
                         <div key={grp.id}>
                           <div class="px-1.5 py-1 text-[10px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
-                            {grp.title}
+                            {getLocalizedGroupTitle(grp, settings.lang)}
                           </div>
                           <ul class="space-y-0.5">
                             {grp.chapters.map((ch) => {
@@ -170,7 +160,12 @@ export function Sidebar({ index, activeChapterId, onNavigate }: SidebarProps) {
                                     <span class="font-mono-meta mt-0.5 shrink-0 text-[10px] text-[var(--text-muted)]">
                                       {ch.id}
                                     </span>
-                                    <span class="line-clamp-2 leading-snug">{loc.title}</span>
+                                    <span class="line-clamp-2 flex-1 leading-snug">{loc.title}</span>
+                                    {ch.hasVi && (
+                                      <span class="font-mono-meta mt-0.5 shrink-0 rounded bg-emerald-500/15 px-1 text-[9px] font-bold text-emerald-500">
+                                        VI
+                                      </span>
+                                    )}
                                   </a>
                                 </li>
                               );

@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useStore } from '@nanostores/preact';
 import {
+  getLocalizedCategoryLabel,
   loadResolvedChapter,
+  matchSubLine,
   prefetchChapter,
   type ResolvedChapter,
 } from '../lib/dataClient';
@@ -12,6 +14,7 @@ import {
   saveReadingProgress,
   transformStoryText,
   updateSetting,
+  type SubLangMode,
 } from '../stores/appStore';
 import type {
   CgEntry,
@@ -27,6 +30,8 @@ import { ChoiceButton } from './ChoiceButton';
 import { DialogueLine } from './DialogueLine';
 import { VideoPlayer } from './VideoPlayer';
 
+const SUB_LANG_OPTIONS: SubLangMode[] = ['off', 'en', 'ja', 'ko', 'zh-CN', 'zh-TW', 'vi'];
+
 interface ReaderProps {
   chapterId: string;
   index: StoryIndex | null;
@@ -35,11 +40,28 @@ interface ReaderProps {
   onNavigate?: (path: string) => void;
 }
 
+function getQuerySceneId(): string | null {
+  if (typeof window === 'undefined') return null;
+  return new URLSearchParams(window.location.search).get('scene');
+}
+
+function syncSceneUrl(chapterId: string, sceneId: string): void {
+  if (typeof window === 'undefined' || !sceneId) return;
+  const targetPath = `/chapter/${encodeURIComponent(chapterId)}`;
+  if (!window.location.pathname.startsWith('/chapter/')) return;
+  const url = new URL(window.location.href);
+  if (url.pathname === targetPath && url.searchParams.get('scene') === sceneId) return;
+  url.pathname = targetPath;
+  url.searchParams.set('scene', sceneId);
+  window.history.replaceState({}, '', `${url.pathname}?${url.searchParams.toString()}`);
+}
+
 export function Reader({ chapterId, index, speakers, variants, onNavigate }: ReaderProps) {
   const settings = useStore($settings);
   const progress = useStore($progress);
 
   const [resolved, setResolved] = useState<ResolvedChapter | null>(null);
+  const [subResolved, setSubResolved] = useState<ResolvedChapter | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeSceneId, setActiveSceneId] = useState<string>('');
@@ -47,22 +69,57 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
   const [visitedChoices, setVisitedChoices] = useState<Record<string, boolean>>({});
   const [activeTab, setActiveTab] = useState<'read' | 'cg' | 'video'>('read');
   const [activeCg, setActiveCg] = useState<CgEntry | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const prevChapterIdRef = useRef<string | null>(null);
+  const activeSceneIdRef = useRef<string>('');
+  activeSceneIdRef.current = activeSceneId;
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setActiveTab('read');
+    const isChapterSwitch = prevChapterIdRef.current !== chapterId;
+    prevChapterIdRef.current = chapterId;
+
+    if (isChapterSwitch) {
+      setLoading(true);
+      setError(null);
+      setActiveTab('read');
+      setSceneHistory([]);
+    }
 
     loadResolvedChapter(chapterId, settings.lang)
       .then((res) => {
         if (cancelled) return;
         setResolved(res);
-        const savedId = progress[chapterId]?.sceneId;
-        const validSaved = savedId && res.chapter.scenes.some((s) => s.id === savedId);
-        const initialScene = validSaved ? savedId : res.chapter.scenes[0]?.id || '';
-        setActiveSceneId(initialScene);
-        setSceneHistory([]);
+        const scenes = res.chapter.scenes;
+
+        let targetScene = '';
+        if (isChapterSwitch) {
+          const urlScene = getQuerySceneId();
+          const savedId = progress[chapterId]?.sceneId;
+          if (urlScene && scenes.some((s) => s.id === urlScene)) {
+            targetScene = urlScene;
+          } else if (savedId && scenes.some((s) => s.id === savedId)) {
+            targetScene = savedId;
+          } else {
+            targetScene = scenes[0]?.id || '';
+          }
+        } else {
+          // Language switch inside same chapter: keep current reading scene & scroll
+          const curId = activeSceneIdRef.current;
+          if (curId && scenes.some((s) => s.id === curId)) {
+            targetScene = curId;
+          } else {
+            const curUnit = curId.split('-')[0];
+            const fallbackUnit = scenes.find((s) => s.id === curUnit || s.unitId === curUnit);
+            targetScene = fallbackUnit?.id || scenes[0]?.id || '';
+          }
+        }
+
+        setActiveSceneId(targetScene);
+        if (targetScene) {
+          syncSceneUrl(chapterId, targetScene);
+        }
         setLoading(false);
         prefetchChapter(res.chapter.nextId, settings.lang);
       })
@@ -77,6 +134,32 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
     };
   }, [chapterId, settings.lang]);
 
+  // Load secondary language data for Bilingual Sub-line Mode
+  useEffect(() => {
+    const activeLang = resolved?.activeLang;
+    if (settings.subLang === 'off' || !activeLang || settings.subLang === activeLang) {
+      setSubResolved(null);
+      return;
+    }
+    let cancelled = false;
+    loadResolvedChapter(chapterId, settings.subLang)
+      .then((res) => {
+        if (cancelled) return;
+        // Avoid showing duplicate sub-line if subLang fell back to same language as primary
+        if (res.activeLang === activeLang && !res.isViPlaceholder) {
+          setSubResolved(null);
+        } else {
+          setSubResolved(res);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSubResolved(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [chapterId, settings.subLang, resolved?.activeLang]);
+
   const chapter = resolved?.chapter || null;
 
   const sceneMap = useMemo(() => {
@@ -86,6 +169,14 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
     }
     return m;
   }, [chapter]);
+
+  const subSceneMap = useMemo(() => {
+    const m = new Map<string, StoryScene>();
+    if (subResolved?.chapter) {
+      for (const sc of subResolved.chapter.scenes) m.set(sc.id, sc);
+    }
+    return m;
+  }, [subResolved]);
 
   const unitRoots = useMemo(() => {
     if (!chapter) return [];
@@ -112,6 +203,7 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
     }
     setActiveSceneId(targetId);
     saveReadingProgress(chapterId, targetId);
+    syncSceneUrl(chapterId, targetId);
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -129,6 +221,7 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
       const last = copy.pop()!;
       setActiveSceneId(last);
       saveReadingProgress(chapterId, last);
+      syncSceneUrl(chapterId, last);
       return copy;
     });
   };
@@ -139,6 +232,15 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
       e.preventDefault();
       onNavigate(`/chapter/${targetId}`);
     }
+  };
+
+  const handleCopySceneLink = () => {
+    if (typeof window === 'undefined' || !activeScene) return;
+    syncSceneUrl(chapterId, activeScene.id);
+    navigator.clipboard?.writeText(window.location.href).then(() => {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 1800);
+    }).catch(() => {});
   };
 
   // Keyboard shortcuts: 1-9 for choices, ArrowLeft/ArrowRight for scene navigation
@@ -168,8 +270,16 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
 
   const categoryLabel = useMemo(() => {
     if (!index || !chapter) return '';
-    return index.categories.find((c) => c.id === chapter.categoryId)?.label || chapter.categoryId;
-  }, [index, chapter]);
+    const cat = index.categories.find((c) => c.id === chapter.categoryId);
+    return cat ? getLocalizedCategoryLabel(cat, settings.lang) : chapter.categoryId;
+  }, [index, chapter, settings.lang]);
+
+  const headerLanguages = useMemo(() => {
+    if (!chapter) return [];
+    const list = [...chapter.languages];
+    if (!list.includes('vi')) list.push('vi');
+    return list;
+  }, [chapter]);
 
   const activeUnitIndex = unitRoots.findIndex((u) => u.id === activeUnitId);
   const prevUnit = activeUnitIndex > 0 ? unitRoots[activeUnitIndex - 1] : null;
@@ -215,6 +325,8 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
     );
   }
 
+  const subActiveScene = subSceneMap.get(activeScene.id) || subSceneMap.get(activeScene.unitId);
+
   return (
     <article class="mx-auto max-w-3xl pb-16">
       {/* Chapter Dossier Header */}
@@ -238,20 +350,23 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
           </div>
 
           <div class="flex flex-wrap items-center gap-1.5">
-            {chapter.languages.map((l) => (
-              <button
-                key={l}
-                type="button"
-                onClick={() => updateSetting('lang', l as LangCode)}
-                class={`font-mono-meta rounded px-1.5 py-0.5 text-[10px] transition ${
-                  resolved?.activeLang === l
-                    ? 'bg-[var(--accent-brass)] font-bold text-[#121110]'
-                    : 'border border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {LANG_LABELS[l as LangCode]?.short || l}
-              </button>
-            ))}
+            {headerLanguages.map((l) => {
+              const isSelected = resolved?.activeLang === l || (l === 'vi' && settings.lang === 'vi');
+              return (
+                <button
+                  key={l}
+                  type="button"
+                  onClick={() => updateSetting('lang', l as LangCode)}
+                  class={`font-mono-meta rounded px-1.5 py-0.5 text-[10px] transition ${
+                    isSelected
+                      ? 'bg-[var(--accent-brass)] font-bold text-[#121110]'
+                      : 'border border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {LANG_LABELS[l as LangCode]?.short || l}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -289,9 +404,9 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
         </div>
       )}
 
-      {/* Controls Bar: Unit selector, Tabs, Reader Mode */}
+      {/* Controls Bar: Unit selector, Tabs, Bilingual Sub-line, Reader Mode */}
       <div class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5">
-        <div class="flex min-w-0 flex-1 items-center gap-2">
+        <div class="flex min-w-[200px] flex-1 items-center gap-2">
           <label htmlFor="unit-select" class="sr-only">
             Select story unit
           </label>
@@ -314,7 +429,7 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
           </select>
         </div>
 
-        <div class="flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setActiveTab('read')}
@@ -349,13 +464,30 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
             Video
           </button>
 
+          <label htmlFor="reader-sub-lang" class="sr-only">
+            Bilingual sub-line language
+          </label>
+          <select
+            id="reader-sub-lang"
+            value={settings.subLang}
+            onChange={(e) => updateSetting('subLang', (e.target as HTMLSelectElement).value as SubLangMode)}
+            title="Bilingual sub-line language"
+            class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)]"
+          >
+            {SUB_LANG_OPTIONS.map((code) => (
+              <option key={code} value={code}>
+                {code === 'off' ? 'Sub: Off' : `Sub: ${LANG_LABELS[code].short}`}
+              </option>
+            ))}
+          </select>
+
           <button
             type="button"
             onClick={() =>
               updateSetting('readerMode', settings.readerMode === 'interactive' ? 'full' : 'interactive')
             }
             title="Switch between Interactive Branching and Full Script view"
-            class="hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)] sm:inline-flex"
+            class="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)]"
           >
             {settings.readerMode === 'interactive' ? 'Interactive' : 'Full Script'}
           </button>
@@ -388,7 +520,7 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
         <div class="mt-5 space-y-5">
           {/* Active Scene / Story Unit Card */}
           <section aria-label={activeScene.title} class="surface-card rounded-2xl p-5 sm:p-7">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-4">
+            <div class="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border-hairline)] pb-4">
               <div>
                 <div class="flex items-center gap-2">
                   <span class="font-mono-meta rounded bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--accent-brass)]">
@@ -410,15 +542,25 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
                 )}
               </div>
 
-              {activeScene.isTrail && activeScene.parentUnitId && (
+              <div class="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => goToScene(activeScene.parentUnitId!, true)}
-                  class="rounded-lg border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-3 py-1.5 text-xs font-medium text-[var(--accent-brass)]"
+                  onClick={handleCopySceneLink}
+                  title="Copy deep link to this scene"
+                  class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)] hover:text-[var(--accent-brass)]"
                 >
-                  ← Return to Unit {activeScene.parentUnitId}
+                  {copiedLink ? 'Copied!' : 'Share link'}
                 </button>
-              )}
+                {activeScene.isTrail && activeScene.parentUnitId && (
+                  <button
+                    type="button"
+                    onClick={() => goToScene(activeScene.parentUnitId!, true)}
+                    class="rounded-lg border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-3 py-1.5 text-xs font-medium text-[var(--accent-brass)]"
+                  >
+                    ← Return to Unit {activeScene.parentUnitId}
+                  </button>
+                )}
+              </div>
             </div>
 
             {settings.readerMode === 'interactive' ? (
@@ -429,24 +571,28 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
                   </p>
                 ) : (
                   <div>
-                    {activeScene.lines.map((line) => (
-                      <DialogueLine
-                        key={line.lineId}
-                        line={line}
-                        speakers={speakers}
-                        variants={variants}
-                        onSelectImage={(cgId, url, caption) =>
-                          setActiveCg({
-                            id: cgId,
-                            sceneId: activeScene.id,
-                            sceneTitle: activeScene.title,
-                            url,
-                            caption,
-                          })
-                        }
-                        onNavigate={onNavigate}
-                      />
-                    ))}
+                    {activeScene.lines.map((line, lIdx) => {
+                      const subLine = matchSubLine(line, lIdx, subActiveScene);
+                      return (
+                        <DialogueLine
+                          key={line.lineId}
+                          line={line}
+                          subText={subLine?.text ?? null}
+                          speakers={speakers}
+                          variants={variants}
+                          onSelectImage={(cgId, url, caption) =>
+                            setActiveCg({
+                              id: cgId,
+                              sceneId: activeScene.id,
+                              sceneTitle: activeScene.title,
+                              url,
+                              caption,
+                            })
+                          }
+                          onNavigate={onNavigate}
+                        />
+                      );
+                    })}
                   </div>
                 )}
 
@@ -456,15 +602,23 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
                     <div class="font-mono-meta text-[11px] font-semibold tracking-wider text-[var(--accent-brass)] uppercase">
                       Select a dialogue response (press 1–{activeScene.choices.length})
                     </div>
-                    {activeScene.choices.map((ch) => (
-                      <ChoiceButton
-                        key={`${activeScene.id}-${ch.index}`}
-                        choice={ch}
-                        displayText={transformStoryText(ch.text, settings, variants)}
-                        visited={!!visitedChoices[`${activeScene.id}:${ch.index}`]}
-                        onSelect={handleSelectChoice}
-                      />
-                    ))}
+                    {activeScene.choices.map((ch) => {
+                      const subChoice = subActiveScene?.choices.find((sc) => sc.index === ch.index);
+                      return (
+                        <ChoiceButton
+                          key={`${activeScene.id}-${ch.index}`}
+                          choice={ch}
+                          displayText={transformStoryText(ch.text, settings, variants)}
+                          subText={
+                            subChoice && subChoice.text !== ch.text
+                              ? transformStoryText(subChoice.text, settings, variants)
+                              : null
+                          }
+                          visited={!!visitedChoices[`${activeScene.id}:${ch.index}`]}
+                          onSelect={handleSelectChoice}
+                        />
+                      );
+                    })}
                   </div>
                 )}
 
@@ -508,28 +662,35 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
             ) : (
               /* Full Compendium Script Mode */
               <div class="mt-4 space-y-6">
-                {unitScenesForFullMode.map((sc) => (
-                  <div key={sc.id} class="space-y-2">
-                    {sc.isBranch && (
-                      <div class="rounded-lg border border-[var(--border-brass)] bg-[var(--bg-choice)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-brass)]">
-                        Choice {sc.branchIndex ? `${sc.branchIndex}: ` : ''}
-                        {sc.branchLabel ? transformStoryText(sc.branchLabel, settings, variants) : sc.title}
-                      </div>
-                    )}
-                    {sc.lines.map((line) => (
-                      <DialogueLine
-                        key={line.lineId}
-                        line={line}
-                        speakers={speakers}
-                        variants={variants}
-                        onSelectImage={(cgId, url, caption) =>
-                          setActiveCg({ id: cgId, sceneId: sc.id, sceneTitle: sc.title, url, caption })
-                        }
-                        onNavigate={onNavigate}
-                      />
-                    ))}
-                  </div>
-                ))}
+                {unitScenesForFullMode.map((sc) => {
+                  const subSc = subSceneMap.get(sc.id);
+                  return (
+                    <div key={sc.id} class="space-y-2">
+                      {sc.isBranch && (
+                        <div class="rounded-lg border border-[var(--border-brass)] bg-[var(--bg-choice)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-brass)]">
+                          Choice {sc.branchIndex ? `${sc.branchIndex}: ` : ''}
+                          {sc.branchLabel ? transformStoryText(sc.branchLabel, settings, variants) : sc.title}
+                        </div>
+                      )}
+                      {sc.lines.map((line, lIdx) => {
+                        const subLine = matchSubLine(line, lIdx, subSc);
+                        return (
+                          <DialogueLine
+                            key={line.lineId}
+                            line={line}
+                            subText={subLine?.text ?? null}
+                            speakers={speakers}
+                            variants={variants}
+                            onSelectImage={(cgId, url, caption) =>
+                              setActiveCg({ id: cgId, sceneId: sc.id, sceneTitle: sc.title, url, caption })
+                            }
+                            onNavigate={onNavigate}
+                          />
+                        );
+                      })}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
@@ -545,7 +706,7 @@ export function Reader({ chapterId, index, speakers, variants, onNavigate }: Rea
               </div>
               <div class="mt-3 grid gap-2.5 sm:grid-cols-2">
                 {activeUnitRoot.trails.map((tr) => {
-                  const isCurrentTrail = activeScene.id === tr.sceneId;
+                  const isCurrentTrail = activeScene.id === tr.sceneId || activeScene.unitId === tr.sceneId;
                   return (
                     <button
                       key={tr.sceneId}

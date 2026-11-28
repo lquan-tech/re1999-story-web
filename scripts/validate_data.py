@@ -56,6 +56,8 @@ def validate(wiki_dir: Path) -> None:
     # Validate categories -> groups -> chapters and every chapter JSON + i18n JSON
     chapter_count_check = 0
     seen_chapter_ids: set[str] = set()
+    index_speakers_union: set[str] = set()
+    chapter_301_entry = None
     for cat in index["categories"]:
         for k in ("id", "label", "labelJp", "groupCount", "chapterCount", "groups"):
             assert_cond(k in cat, f"Category missing '{k}'")
@@ -68,6 +70,9 @@ def validate(wiki_dir: Path) -> None:
             cat_ch_sum += grp["chapterCount"]
             for ch in grp["chapters"]:
                 cid = ch["id"]
+                if cid == "301":
+                    chapter_301_entry = ch
+                index_speakers_union.update(ch["speakers"])
                 assert_cond(cid not in seen_chapter_ids, f"Duplicate canonical chapter id: {cid}")
                 seen_chapter_ids.add(cid)
                 chapter_count_check += 1
@@ -87,6 +92,10 @@ def validate(wiki_dir: Path) -> None:
                 for sc in ch_data["scenes"]:
                     for k in ("id", "title", "lines", "choices"):
                         assert_cond(k in sc, f"Scene {sc.get('id')} in {cid} missing '{k}'")
+                    assert_cond(
+                        not (len(sc["lines"]) == 0 and len(sc["choices"]) > 0),
+                        f"Empty scene with choices in {cid}/{sc['id']}",
+                    )
                     for ln in sc["lines"]:
                         for k in ("lineId", "speakerId", "text", "voiceId", "cgId", "videoId"):
                             assert_cond(k in ln, f"Line in {sc['id']} missing '{k}'")
@@ -112,10 +121,26 @@ def validate(wiki_dir: Path) -> None:
 
     assert_cond(chapter_count_check == stats["chapters"], "Total chapter count mismatch")
     assert_cond(len(speakers) == stats["speakers"], "Speaker count mismatch")
+    orphan_speakers = [sid for sid in speakers if sid not in index_speakers_union]
+    assert_cond(len(orphan_speakers) == 0, f"Found {len(orphan_speakers)} orphan speakers not in story_index: {orphan_speakers[:5]}")
     for sid, spk in speakers.items():
         for k in ("name", "portraitUrl", "color"):
             assert_cond(k in spk, f"Speaker {sid} missing '{k}'")
+        assert_cond(spk.get("lineCount", 0) > 0 and spk.get("chapterCount", 0) > 0, f"Speaker {sid} has zero lineCount/chapterCount")
     assert_cond(len(variants.get("pairs", [])) > 0, "name_variants.json has no pairs")
+
+    # Validate Chapter 301 VI translation (Part 3.3)
+    assert_cond(chapter_301_entry is not None and chapter_301_entry.get("hasVi") is True, "Chapter 301 must have hasVi=True in story_index")
+    vi_301_path = wiki_dir / "i18n" / "vi" / "301.json"
+    vi_status_path = wiki_dir / "i18n" / "vi" / "_status.json"
+    assert_cond(vi_301_path.exists(), f"Missing {vi_301_path}")
+    assert_cond(vi_status_path.exists(), f"Missing {vi_status_path}")
+    vi_301 = json.loads(vi_301_path.read_text(encoding="utf-8"))
+    vi_status = json.loads(vi_status_path.read_text(encoding="utf-8"))
+    assert_cond("301" in (vi_status.get("chapters") or []) and vi_status.get("translatedChapters", 0) >= 1, "i18n/vi/_status.json must register 301")
+    ch_301_base = json.loads((wiki_dir / "chapters" / "301.json").read_text(encoding="utf-8"))
+    assert_cond(len(vi_301.get("lines", [])) == ch_301_base["lineCount"], f"vi/301 line count mismatch: {len(vi_301.get('lines', []))} != {ch_301_base['lineCount']}")
+    assert_cond(len(vi_301.get("scenes", [])) == len(ch_301_base["scenes"]), "vi/301 scene count mismatch")
 
     print(
         f"[VALID] All checks passed!\n"
