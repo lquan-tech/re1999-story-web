@@ -1,0 +1,154 @@
+import { useEffect, useState } from 'preact/hooks';
+import {
+  fetchNameVariants,
+  fetchSpeakers,
+  fetchStoryIndex,
+} from '../lib/dataClient';
+import { hydrateUserStores } from '../stores/appStore';
+import type { NameVariants, Speaker, StoryIndex } from '../types/story';
+import { HomeView } from './HomeView';
+import { Navbar } from './Navbar';
+import { Reader } from './Reader';
+import { SettingsModal } from './SettingsModal';
+import { Sidebar } from './Sidebar';
+import { SpeakerView } from './SpeakerView';
+
+interface RouteState {
+  kind: 'home' | 'chapter' | 'speaker';
+  id?: string;
+  path: string;
+}
+
+function parseLocation(): RouteState {
+  if (typeof window === 'undefined') {
+    return { kind: 'home', path: '/' };
+  }
+  const url = new URL(window.location.href);
+  const path = url.pathname;
+  const qChapter = url.searchParams.get('chapter');
+  if (qChapter) {
+    return { kind: 'chapter', id: qChapter, path };
+  }
+  const chMatch = path.match(/^\/chapter\/([^/]+)\/?$/);
+  if (chMatch) {
+    return { kind: 'chapter', id: decodeURIComponent(chMatch[1]), path };
+  }
+  const spMatch = path.match(/^\/speaker\/([^/]+)\/?$/);
+  if (spMatch) {
+    return { kind: 'speaker', id: decodeURIComponent(spMatch[1]), path };
+  }
+  if (/^\/speaker\/?$/.test(path)) {
+    return { kind: 'speaker', path };
+  }
+  return { kind: 'home', path: '/' };
+}
+
+interface StoryAppProps {
+  initialKind?: 'home' | 'chapter' | 'speaker';
+}
+
+export function StoryApp({ initialKind = 'home' }: StoryAppProps) {
+  const [route, setRoute] = useState<RouteState>({
+    kind: initialKind,
+    path: initialKind === 'home' ? '/' : `/${initialKind}/`,
+  });
+  const [index, setIndex] = useState<StoryIndex | null>(null);
+  const [speakers, setSpeakers] = useState<Record<string, Speaker> | null>(null);
+  const [variants, setVariants] = useState<NameVariants | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    hydrateUserStores();
+    setRoute(parseLocation());
+    const onPop = () => setRoute(parseLocation());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    Promise.all([fetchStoryIndex(), fetchSpeakers(), fetchNameVariants()])
+      .then(([idx, spk, vars]) => {
+        setIndex(idx);
+        setSpeakers(spk);
+        setVariants(vars);
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : 'Failed to load wiki-data');
+      });
+  }, []);
+
+  const navigate = (nextPath: string) => {
+    if (typeof window === 'undefined') return;
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setRoute(parseLocation());
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <div class="flex min-h-screen flex-col">
+      <Navbar currentPath={route.path} onNavigate={navigate} />
+
+      <div class="mx-auto flex w-full max-w-[1440px] flex-1">
+        <Sidebar
+          index={index}
+          activeChapterId={route.kind === 'chapter' ? route.id : undefined}
+          onNavigate={navigate}
+        />
+
+        <main class="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {loadError ? (
+            <div class="surface-card mx-auto max-w-xl rounded-2xl p-6 text-center">
+              <h1 class="font-display text-2xl font-bold text-[var(--accent-crimson)]">
+                Could not connect to wiki-data
+              </h1>
+              <p class="mt-2 text-xs text-[var(--text-secondary)]">{loadError}</p>
+            </div>
+          ) : route.kind === 'chapter' ? (
+            route.id ? (
+              <Reader
+                chapterId={route.id}
+                index={index}
+                speakers={speakers}
+                variants={variants}
+                onNavigate={navigate}
+              />
+            ) : (
+              <div class="mx-auto max-w-3xl space-y-4 py-8">
+                <div class="h-28 animate-pulse rounded-2xl bg-[var(--bg-elevated)]" />
+                <div class="h-64 animate-pulse rounded-2xl bg-[var(--bg-elevated)]" />
+              </div>
+            )
+          ) : route.kind === 'speaker' ? (
+            <SpeakerView
+              speakerId={route.id}
+              index={index}
+              speakers={speakers}
+              onNavigate={navigate}
+            />
+          ) : (
+            <HomeView index={index} speakers={speakers} onNavigate={navigate} />
+          )}
+        </main>
+      </div>
+
+      <footer class="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-5 text-center text-xs text-[var(--text-muted)]">
+        <p>
+          Non-commercial fan story archive · Text normalized from{' '}
+          <a
+            href="https://github.com/VioletWilde/Reverse1999-Story-Compendium"
+            target="_blank"
+            rel="noreferrer"
+            class="text-[var(--accent-brass)] hover:underline"
+          >
+            VioletWilde/Reverse1999-Story-Compendium
+          </a>{' '}
+          · <em>Reverse: 1999</em> belongs to Bluepoch.
+        </p>
+      </footer>
+
+      <SettingsModal />
+    </div>
+  );
+}

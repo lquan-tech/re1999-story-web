@@ -1,0 +1,635 @@
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useStore } from '@nanostores/preact';
+import {
+  loadResolvedChapter,
+  prefetchChapter,
+  type ResolvedChapter,
+} from '../lib/dataClient';
+import {
+  $progress,
+  $settings,
+  LANG_LABELS,
+  saveReadingProgress,
+  transformStoryText,
+  updateSetting,
+} from '../stores/appStore';
+import type {
+  CgEntry,
+  LangCode,
+  NameVariants,
+  Speaker,
+  StoryChoice,
+  StoryIndex,
+  StoryScene,
+} from '../types/story';
+import { CGGallery } from './CGGallery';
+import { ChoiceButton } from './ChoiceButton';
+import { DialogueLine } from './DialogueLine';
+import { VideoPlayer } from './VideoPlayer';
+
+interface ReaderProps {
+  chapterId: string;
+  index: StoryIndex | null;
+  speakers: Record<string, Speaker> | null;
+  variants: NameVariants | null;
+  onNavigate?: (path: string) => void;
+}
+
+export function Reader({ chapterId, index, speakers, variants, onNavigate }: ReaderProps) {
+  const settings = useStore($settings);
+  const progress = useStore($progress);
+
+  const [resolved, setResolved] = useState<ResolvedChapter | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [activeSceneId, setActiveSceneId] = useState<string>('');
+  const [sceneHistory, setSceneHistory] = useState<string[]>([]);
+  const [visitedChoices, setVisitedChoices] = useState<Record<string, boolean>>({});
+  const [activeTab, setActiveTab] = useState<'read' | 'cg' | 'video'>('read');
+  const [activeCg, setActiveCg] = useState<CgEntry | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    setActiveTab('read');
+
+    loadResolvedChapter(chapterId, settings.lang)
+      .then((res) => {
+        if (cancelled) return;
+        setResolved(res);
+        const savedId = progress[chapterId]?.sceneId;
+        const validSaved = savedId && res.chapter.scenes.some((s) => s.id === savedId);
+        const initialScene = validSaved ? savedId : res.chapter.scenes[0]?.id || '';
+        setActiveSceneId(initialScene);
+        setSceneHistory([]);
+        setLoading(false);
+        prefetchChapter(res.chapter.nextId, settings.lang);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : 'Failed to load chapter');
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [chapterId, settings.lang]);
+
+  const chapter = resolved?.chapter || null;
+
+  const sceneMap = useMemo(() => {
+    const m = new Map<string, StoryScene>();
+    if (chapter) {
+      for (const sc of chapter.scenes) m.set(sc.id, sc);
+    }
+    return m;
+  }, [chapter]);
+
+  const unitRoots = useMemo(() => {
+    if (!chapter) return [];
+    return chapter.scenes.filter((s) => s.isUnitRoot && !s.isTrail);
+  }, [chapter]);
+
+  const activeScene = sceneMap.get(activeSceneId) || chapter?.scenes[0] || null;
+  const activeUnitId = activeScene?.parentUnitId || activeScene?.unitId || '';
+  const activeUnitRoot = sceneMap.get(activeUnitId) || activeScene;
+
+  // In full-script mode, gather all scenes belonging to the active unit (or active trail)
+  const unitScenesForFullMode = useMemo(() => {
+    if (!chapter || !activeScene) return [];
+    if (activeScene.isTrail) {
+      return chapter.scenes.filter((s) => s.unitId === activeScene.unitId);
+    }
+    return chapter.scenes.filter((s) => !s.isTrail && s.unitId === activeUnitId);
+  }, [chapter, activeScene, activeUnitId]);
+
+  const goToScene = (targetId: string, pushHistory = true) => {
+    if (!targetId || !sceneMap.has(targetId)) return;
+    if (pushHistory && activeSceneId && activeSceneId !== targetId) {
+      setSceneHistory((prev) => [...prev, activeSceneId]);
+    }
+    setActiveSceneId(targetId);
+    saveReadingProgress(chapterId, targetId);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleSelectChoice = (choice: StoryChoice) => {
+    setVisitedChoices((prev) => ({ ...prev, [`${activeSceneId}:${choice.index}`]: true }));
+    goToScene(choice.targetSceneId, true);
+  };
+
+  const handleBack = () => {
+    setSceneHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const copy = [...prev];
+      const last = copy.pop()!;
+      setActiveSceneId(last);
+      saveReadingProgress(chapterId, last);
+      return copy;
+    });
+  };
+
+  const handleChapterNav = (e: Event, targetId: string | null) => {
+    if (!targetId) return;
+    if (onNavigate) {
+      e.preventDefault();
+      onNavigate(`/chapter/${targetId}`);
+    }
+  };
+
+  // Keyboard shortcuts: 1-9 for choices, ArrowLeft/ArrowRight for scene navigation
+  useEffect(() => {
+    if (!activeScene || activeTab !== 'read') return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (settings.readerMode === 'interactive' && activeScene.choices.length > 0 && /^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key);
+        const match = activeScene.choices.find((c) => c.index === idx);
+        if (match) {
+          e.preventDefault();
+          handleSelectChoice(match);
+        }
+      } else if (e.key === 'ArrowRight' && activeScene.choices.length === 0 && activeScene.nextSceneId) {
+        e.preventDefault();
+        goToScene(activeScene.nextSceneId, true);
+      } else if (e.key === 'ArrowLeft' && sceneHistory.length > 0) {
+        e.preventDefault();
+        handleBack();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeScene, activeTab, settings.readerMode, sceneHistory.length]);
+
+  const categoryLabel = useMemo(() => {
+    if (!index || !chapter) return '';
+    return index.categories.find((c) => c.id === chapter.categoryId)?.label || chapter.categoryId;
+  }, [index, chapter]);
+
+  const activeUnitIndex = unitRoots.findIndex((u) => u.id === activeUnitId);
+  const prevUnit = activeUnitIndex > 0 ? unitRoots[activeUnitIndex - 1] : null;
+  const nextUnit =
+    activeUnitIndex >= 0 && activeUnitIndex + 1 < unitRoots.length
+      ? unitRoots[activeUnitIndex + 1]
+      : null;
+
+  if (loading) {
+    return (
+      <div class="mx-auto max-w-3xl space-y-4 py-8">
+        <div class="h-28 animate-pulse rounded-2xl bg-[var(--bg-elevated)]" />
+        <div class="h-14 animate-pulse rounded-xl bg-[var(--bg-elevated)]" />
+        <div class="h-96 animate-pulse rounded-2xl bg-[var(--bg-elevated)]" />
+      </div>
+    );
+  }
+
+  if (error || !chapter || !activeScene) {
+    return (
+      <div class="mx-auto max-w-xl py-12 text-center">
+        <div class="surface-card rounded-2xl p-8">
+          <h1 class="font-display text-2xl font-bold text-[var(--accent-crimson)]">
+            Chapter could not be loaded
+          </h1>
+          <p class="mt-2 text-sm text-[var(--text-secondary)]">
+            {error || `Chapter "${chapterId}" was not found in wiki-data.`}
+          </p>
+          <a
+            href="/"
+            onClick={(e) => {
+              if (onNavigate) {
+                e.preventDefault();
+                onNavigate('/');
+              }
+            }}
+            class="mt-5 inline-flex rounded-lg bg-[var(--accent-brass)] px-4 py-2 text-xs font-semibold text-[#121110]"
+          >
+            ← Back to Chapter Explorer
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <article class="mx-auto max-w-3xl pb-16">
+      {/* Chapter Dossier Header */}
+      <header class="surface-card brass-frame rounded-2xl p-5 sm:p-6">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+            <a
+              href="/"
+              onClick={(e) => {
+                if (onNavigate) {
+                  e.preventDefault();
+                  onNavigate('/');
+                }
+              }}
+              class="hover:text-[var(--accent-brass)]"
+            >
+              {categoryLabel}
+            </a>
+            <span>/</span>
+            <span class="font-mono-meta text-[var(--accent-brass)]">#{chapter.id}</span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            {chapter.languages.map((l) => (
+              <button
+                key={l}
+                type="button"
+                onClick={() => updateSetting('lang', l as LangCode)}
+                class={`font-mono-meta rounded px-1.5 py-0.5 text-[10px] transition ${
+                  resolved?.activeLang === l
+                    ? 'bg-[var(--accent-brass)] font-bold text-[#121110]'
+                    : 'border border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {LANG_LABELS[l as LangCode]?.short || l}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <h1 class="font-display mt-3 text-3xl font-bold tracking-tight text-[var(--text-primary)] sm:text-4xl">
+          {transformStoryText(chapter.title, settings, variants)}
+        </h1>
+
+        {chapter.synopsis && (
+          <p class="mt-2 whitespace-pre-line text-sm leading-relaxed text-[var(--text-secondary)]">
+            {transformStoryText(chapter.synopsis, settings, variants)}
+          </p>
+        )}
+
+        <div class="font-mono-meta mt-4 flex flex-wrap items-center gap-3 border-t border-[var(--border-hairline)] pt-3 text-[11px] text-[var(--text-muted)]">
+          <span>{chapter.storyUnitCount} units</span>
+          <span>· {chapter.trailCount} trails</span>
+          <span>· {chapter.lineCount.toLocaleString()} lines</span>
+          <span>· {chapter.speakers.length} speakers</span>
+        </div>
+      </header>
+
+      {/* Language / VI Placeholder Notice */}
+      {resolved?.isViPlaceholder && (
+        <div class="mt-4 rounded-xl border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-4 py-3 text-xs text-[var(--text-primary)]">
+          <strong class="text-[var(--accent-brass)]">Tiếng Việt (Phase 3 — Đang dịch):</strong>{' '}
+          Chương này chưa có bản dịch VI hoàn chỉnh; đang hiển thị văn bản đối chiếu{' '}
+          <span class="font-mono-meta font-semibold uppercase">{resolved.activeLang}</span>.
+        </div>
+      )}
+
+      {!resolved?.isViPlaceholder && resolved?.isLangFallback && (
+        <div class="mt-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+          Ngôn ngữ <strong>{LANG_LABELS[settings.lang]?.name}</strong> chưa phát hành chương này (chỉ có trên{' '}
+          {chapter.languages.join(', ')}). Đang hiển thị bản <strong>{resolved.activeLang}</strong>.
+        </div>
+      )}
+
+      {/* Controls Bar: Unit selector, Tabs, Reader Mode */}
+      <div class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5">
+        <div class="flex min-w-0 flex-1 items-center gap-2">
+          <label htmlFor="unit-select" class="sr-only">
+            Select story unit
+          </label>
+          <select
+            id="unit-select"
+            value={activeUnitId}
+            onChange={(e) => {
+              const id = (e.target as HTMLSelectElement).value;
+              setActiveTab('read');
+              goToScene(id, true);
+            }}
+            class="min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)]"
+          >
+            {unitRoots.map((u, idx) => (
+              <option key={u.id} value={u.id}>
+                {idx + 1}. {u.id} · {u.title}
+                {u.trails?.length ? ` (+${u.trails.length} trail)` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab('read')}
+            class={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+              activeTab === 'read'
+                ? 'bg-[var(--accent-brass)] text-[#121110]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+            }`}
+          >
+            Story
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('cg')}
+            class={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+              activeTab === 'cg'
+                ? 'bg-[var(--accent-brass)] text-[#121110]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+            }`}
+          >
+            CG ({chapter.cgs.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('video')}
+            class={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+              activeTab === 'video'
+                ? 'bg-[var(--accent-brass)] text-[#121110]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+            }`}
+          >
+            Video
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              updateSetting('readerMode', settings.readerMode === 'interactive' ? 'full' : 'interactive')
+            }
+            title="Switch between Interactive Branching and Full Script view"
+            class="hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)] sm:inline-flex"
+          >
+            {settings.readerMode === 'interactive' ? 'Interactive' : 'Full Script'}
+          </button>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      {activeTab === 'cg' && (
+        <div class="mt-5">
+          <CGGallery
+            cgs={chapter.cgs}
+            activeCg={activeCg}
+            onSelectCg={setActiveCg}
+            onJumpToScene={(sid) => {
+              setActiveCg(null);
+              setActiveTab('read');
+              goToScene(sid, true);
+            }}
+          />
+        </div>
+      )}
+
+      {activeTab === 'video' && (
+        <div class="mt-5">
+          <VideoPlayer title={`${chapter.title} — Cutscenes`} videoUrl={null} />
+        </div>
+      )}
+
+      {activeTab === 'read' && (
+        <div class="mt-5 space-y-5">
+          {/* Active Scene / Story Unit Card */}
+          <section aria-label={activeScene.title} class="surface-card rounded-2xl p-5 sm:p-7">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-4">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="font-mono-meta rounded bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--accent-brass)]">
+                    {activeScene.isTrail ? 'TRAIL' : 'UNIT'} {activeScene.id}
+                  </span>
+                  {activeScene.isBranch && (
+                    <span class="font-mono-meta rounded bg-[var(--accent-crimson)]/15 px-2 py-0.5 text-[10px] text-[var(--accent-crimson)]">
+                      Branch #{activeScene.branchIndex ?? ''}
+                    </span>
+                  )}
+                </div>
+                <h2 class="font-display mt-1.5 text-2xl font-bold text-[var(--text-primary)]">
+                  {transformStoryText(activeScene.title, settings, variants)}
+                </h2>
+                {activeScene.synopsis && (
+                  <p class="mt-1 text-xs italic text-[var(--text-muted)]">
+                    {transformStoryText(activeScene.synopsis, settings, variants)}
+                  </p>
+                )}
+              </div>
+
+              {activeScene.isTrail && activeScene.parentUnitId && (
+                <button
+                  type="button"
+                  onClick={() => goToScene(activeScene.parentUnitId!, true)}
+                  class="rounded-lg border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-3 py-1.5 text-xs font-medium text-[var(--accent-brass)]"
+                >
+                  ← Return to Unit {activeScene.parentUnitId}
+                </button>
+              )}
+            </div>
+
+            {settings.readerMode === 'interactive' ? (
+              <div class="mt-4">
+                {activeScene.lines.length === 0 && activeScene.choices.length === 0 ? (
+                  <p class="py-6 text-center text-sm italic text-[var(--text-muted)]">
+                    This gameplay node has no dialogue transcript in the client archive.
+                  </p>
+                ) : (
+                  <div>
+                    {activeScene.lines.map((line) => (
+                      <DialogueLine
+                        key={line.lineId}
+                        line={line}
+                        speakers={speakers}
+                        variants={variants}
+                        onSelectImage={(cgId, url, caption) =>
+                          setActiveCg({
+                            id: cgId,
+                            sceneId: activeScene.id,
+                            sceneTitle: activeScene.title,
+                            url,
+                            caption,
+                          })
+                        }
+                        onNavigate={onNavigate}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {/* Choice Branching Buttons */}
+                {activeScene.choices.length > 0 && (
+                  <div class="mt-6 space-y-2.5 border-t border-[var(--border-hairline)] pt-5">
+                    <div class="font-mono-meta text-[11px] font-semibold tracking-wider text-[var(--accent-brass)] uppercase">
+                      Select a dialogue response (press 1–{activeScene.choices.length})
+                    </div>
+                    {activeScene.choices.map((ch) => (
+                      <ChoiceButton
+                        key={`${activeScene.id}-${ch.index}`}
+                        choice={ch}
+                        displayText={transformStoryText(ch.text, settings, variants)}
+                        visited={!!visitedChoices[`${activeScene.id}:${ch.index}`]}
+                        onSelect={handleSelectChoice}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {/* Branch Comparison / Continuation Controls */}
+                {activeScene.choices.length === 0 && (
+                  <div class="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-4">
+                    <div class="flex flex-wrap items-center gap-2">
+                      {sceneHistory.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleBack}
+                          class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)]"
+                        >
+                          ← Previous Scene
+                        </button>
+                      )}
+                      {activeScene.siblingBranchIds?.map((sibId, idx) => (
+                        <button
+                          key={sibId}
+                          type="button"
+                          onClick={() => goToScene(sibId, true)}
+                          class="rounded-lg border border-[var(--border-brass)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--accent-brass)] hover:bg-[var(--accent-brass-soft)]"
+                        >
+                          Compare Branch {idx + 1}
+                        </button>
+                      ))}
+                    </div>
+
+                    {activeScene.nextSceneId && sceneMap.has(activeScene.nextSceneId) && (
+                      <button
+                        type="button"
+                        onClick={() => goToScene(activeScene.nextSceneId!, true)}
+                        class="rounded-lg bg-[var(--accent-brass)] px-4 py-2 text-xs font-semibold text-[#121110] transition hover:opacity-90"
+                      >
+                        Next Scene →
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Full Compendium Script Mode */
+              <div class="mt-4 space-y-6">
+                {unitScenesForFullMode.map((sc) => (
+                  <div key={sc.id} class="space-y-2">
+                    {sc.isBranch && (
+                      <div class="rounded-lg border border-[var(--border-brass)] bg-[var(--bg-choice)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-brass)]">
+                        Choice {sc.branchIndex ? `${sc.branchIndex}: ` : ''}
+                        {sc.branchLabel ? transformStoryText(sc.branchLabel, settings, variants) : sc.title}
+                      </div>
+                    )}
+                    {sc.lines.map((line) => (
+                      <DialogueLine
+                        key={line.lineId}
+                        line={line}
+                        speakers={speakers}
+                        variants={variants}
+                        onSelectImage={(cgId, url, caption) =>
+                          setActiveCg({ id: cgId, sceneId: sc.id, sceneTitle: sc.title, url, caption })
+                        }
+                        onNavigate={onNavigate}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Attached Trails for the active Story Unit */}
+          {activeUnitRoot?.trails && activeUnitRoot.trails.length > 0 && (
+            <section class="surface-card rounded-2xl p-5" aria-label="Story Unit Trails">
+              <div class="flex items-center justify-between">
+                <h3 class="font-display text-xl font-bold text-[var(--text-primary)]">
+                  Trails in this Unit ({activeUnitRoot.trails.length})
+                </h3>
+                <span class="font-mono-meta text-[11px] text-[var(--text-muted)]">Side discoveries</span>
+              </div>
+              <div class="mt-3 grid gap-2.5 sm:grid-cols-2">
+                {activeUnitRoot.trails.map((tr) => {
+                  const isCurrentTrail = activeScene.id === tr.sceneId;
+                  return (
+                    <button
+                      key={tr.sceneId}
+                      type="button"
+                      onClick={() => goToScene(tr.sceneId, true)}
+                      class={`rounded-xl border p-3 text-left transition ${
+                        isCurrentTrail
+                          ? 'border-[var(--accent-brass)] bg-[var(--accent-brass-soft)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-brass)]'
+                      }`}
+                    >
+                      <div class="font-mono-meta text-[10px] text-[var(--accent-brass)]">
+                        ELEMENT {tr.elementId} {tr.action ? `· ${tr.action}` : ''}
+                      </div>
+                      <div class="mt-0.5 text-sm font-semibold text-[var(--text-primary)]">
+                        {transformStoryText(tr.title, settings, variants)}
+                      </div>
+                      {tr.description && (
+                        <div class="mt-1 line-clamp-2 text-xs text-[var(--text-muted)]">
+                          {transformStoryText(tr.description, settings, variants)}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Unit & Chapter Footer Navigation */}
+          <footer class="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <div class="flex items-center gap-2">
+              {prevUnit ? (
+                <button
+                  type="button"
+                  onClick={() => goToScene(prevUnit.id, true)}
+                  class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)]"
+                >
+                  ← Prev Unit: {prevUnit.title}
+                </button>
+              ) : chapter.prevId ? (
+                <a
+                  href={`/chapter/${chapter.prevId}`}
+                  onClick={(e) => handleChapterNav(e, chapter.prevId)}
+                  class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-brass)]"
+                >
+                  ← Previous Chapter #{chapter.prevId}
+                </a>
+              ) : (
+                <span />
+              )}
+            </div>
+
+            <div class="flex items-center gap-2">
+              {nextUnit ? (
+                <button
+                  type="button"
+                  onClick={() => goToScene(nextUnit.id, true)}
+                  class="rounded-lg border border-[var(--border-brass)] bg-[var(--accent-brass-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-brass)]"
+                >
+                  Next Unit: {nextUnit.title} →
+                </button>
+              ) : chapter.nextId ? (
+                <a
+                  href={`/chapter/${chapter.nextId}`}
+                  onClick={(e) => handleChapterNav(e, chapter.nextId)}
+                  class="rounded-lg bg-[var(--accent-brass)] px-4 py-2 text-xs font-semibold text-[#121110]"
+                >
+                  Next Chapter #{chapter.nextId} →
+                </a>
+              ) : null}
+            </div>
+          </footer>
+        </div>
+      )}
+
+      {/* Lightbox when clicking an inline CG inside dialogue */}
+      {activeTab === 'read' && activeCg && (
+        <CGGallery
+          cgs={chapter.cgs}
+          activeCg={activeCg}
+          onSelectCg={setActiveCg}
+        />
+      )}
+    </article>
+  );
+}

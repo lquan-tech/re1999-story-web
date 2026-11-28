@@ -1,1 +1,94 @@
 @import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #f3eee4;
+    --bg-surface: #e9e0d0;
+    --bg-elevated: #fbf8f1;
+    --bg-dialogue: #ffffff;
+    --bg-choice: #f0e7d6;
+    --text-primary: #1f1b16;
+    --text-secondary: #4e463b;
+    --text-muted: #786e5f;
+    --accent-brass: #9b6c1d;
+    --accent-brass-soft: rgba(155, 108, 29, 0.14);
+    --accent-crimson: #993530;
+    --border-hairline: rgba(31, 27, 22, 0.14);
+    --border-brass: rgba(155, 108, 29, 0.35);
+    --shadow-card: 0 8px 24px rgba(31, 27, 22, 0.08);
+  }
+
+  html.dark {
+    --bg-canvas: #121110;
+    --bg-surface: #191715;
+    --bg-elevated: #221f1c;
+    --bg-dialogue: #1d1a17;
+    --bg-choice: #26211b;
+    --text-primary: #ece5d8;
+    --text-secondary: #c7beb0;
+    --text-muted: #8d8477;
+    --accent-brass: #d4a853;
+    --accent-brass-soft: rgba(212, 168, 83, 0.14);
+    --accent-crimson: #c75a54;
+    --border-hairline: rgba(236, 229, 216, 0.11);
+    --border-brass: rgba(212, 168, 83, 0.32);
+    --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: 'Inter', 'Noto Sans JP', 'Noto Sans KR', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--accent-brass);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: 'Cormorant Garamond', 'Noto Serif JP', 'Noto Serif SC', Georgia, serif;
+}
+
+.font-mono-meta {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Vintage suitcase archival surface helpers */
+.surface-card {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-card);
+}
+
+.brass-frame {
+  border: 1px solid var(--border-brass);
+}
+
+/* Custom slim scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-hairline);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-brass);
+}

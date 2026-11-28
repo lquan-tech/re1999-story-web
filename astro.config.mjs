@@ -7,33 +7,86 @@ import preact from '@astrojs/preact';
 import tailwindcss from '@tailwindcss/vite';
 
 /**
- * Serves ./wiki-data/* during `astro dev` and `astro preview` without copying
- * hundreds of static JSON files into dist/ (in production, JSON lives on R2).
+ * @typedef {{ use: (pathOrHandler: any, handler?: any) => void }} ConnectServer
+ * @typedef {{ middlewares: ConnectServer }} DevServer
+ * @typedef {import('node:http').IncomingMessage} IncomingMessage
+ * @typedef {import('node:http').ServerResponse} ServerResponse
  */
-function serveLocalWikiData() {
+
+/**
+ * Serves ./wiki-data/* locally and rewrites /chapter/:id and /speaker/:id
+ * to their static shell pages during `astro dev` and `astro preview`
+ * (mirroring Cloudflare Pages public/_redirects).
+ * @returns {any}
+ */
+function localDevPlugin() {
   const wikiDataDir = path.resolve(process.cwd(), 'wiki-data');
 
-  const attach = (middlewares) => {
-    middlewares.use('/wiki-data', (req, res, next) => {
-      const reqUrl = (req.url || '/').split('?')[0];
-      const relPath = decodeURIComponent(reqUrl).replace(/^\/+/, '');
-      const fullPath = path.resolve(wikiDataDir, relPath);
-      if (!fullPath.startsWith(wikiDataDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
-        return next();
+  /** @param {ConnectServer} middlewares */
+  const attachWiki = (middlewares) => {
+    middlewares.use(
+      '/wiki-data',
+      /** @param {IncomingMessage} req @param {ServerResponse} res @param {() => void} next */
+      (req, res, next) => {
+        const reqUrl = (req.url || '/').split('?')[0];
+        const relPath = decodeURIComponent(reqUrl).replace(/^\/+/, '');
+        const fullPath = path.resolve(wikiDataDir, relPath);
+        if (!fullPath.startsWith(wikiDataDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+          return next();
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        fs.createReadStream(fullPath).pipe(res);
       }
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      fs.createReadStream(fullPath).pipe(res);
-    });
+    );
   };
 
   return {
-    name: 'serve-local-wiki-data',
+    name: 're1999-local-dev',
+    /** @param {DevServer} server */
     configureServer(server) {
-      attach(server.middlewares);
+      attachWiki(server.middlewares);
+      server.middlewares.use(
+        /** @param {IncomingMessage} req @param {ServerResponse} _res @param {() => void} next */
+        (req, _res, next) => {
+          const raw = req.url || '/';
+          const [pathname, qs] = raw.split('?');
+          const suffix = qs ? `?${qs}` : '';
+          if (/^\/chapter\/[^/]+\/?$/.test(pathname)) {
+            req.url = `/chapter/${suffix}`;
+          } else if (/^\/speaker\/[^/]+\/?$/.test(pathname)) {
+            req.url = `/speaker/${suffix}`;
+          }
+          next();
+        }
+      );
     },
+    /** @param {DevServer} server */
     configurePreviewServer(server) {
-      attach(server.middlewares);
+      attachWiki(server.middlewares);
+      const distDir = path.resolve(process.cwd(), 'dist');
+      server.middlewares.use(
+        /** @param {IncomingMessage} req @param {ServerResponse} res @param {() => void} next */
+        (req, res, next) => {
+          const pathname = (req.url || '/').split('?')[0];
+          if (/^\/chapter\/[^/]+\/?$/.test(pathname)) {
+            const target = path.join(distDir, 'chapter', 'index.html');
+            if (fs.existsSync(target)) {
+              res.setHeader('Content-Type', 'text/html; charset=utf-8');
+              fs.createReadStream(target).pipe(res);
+              return;
+            }
+          } else if (/^\/speaker\/[^/]+\/?$/.test(pathname)) {
+            const target = path.join(distDir, 'speaker', 'index.html');
+            if (fs.existsSync(target)) {
+              res.setHeader('Content-Type', 'text/html; charset=utf-8');
+              fs.createReadStream(target).pipe(res);
+              return;
+            }
+          }
+          next();
+        }
+      );
     },
   };
 }
@@ -43,6 +96,6 @@ export default defineConfig({
   output: 'static',
   integrations: [preact()],
   vite: {
-    plugins: [tailwindcss(), serveLocalWikiData()],
+    plugins: [tailwindcss(), localDevPlugin()],
   },
 });
