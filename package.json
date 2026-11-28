@@ -15,6 +15,7 @@
     "validate": "python scripts/validate_data.py",
     "vi:import": "python scripts/vi_pipeline.py import --all",
     "vi:status": "python scripts/vi_pipeline.py status",
+    "assets:sync": "python scripts/build_speaker_assets.py --sync-remote --force",
     "upload:r2": "node scripts/upload_r2.mjs",
     "deploy": "pnpm build && npx wrangler pages deploy dist --project-name re1999-story-web"
   },

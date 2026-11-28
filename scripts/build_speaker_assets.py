@@ -2,99 +2,82 @@
 """
 Phase 4 Character Assets & Faction Mapper (`scripts/build_speaker_assets.py`).
 
-1. Maps key speakers in `wiki-data/speakers.json` to local headicon asset IDs.
-2. Ensures 128x128 `.webp` archival portrait files exist in `public/assets/headicons/<id>.webp`
-   (without overwriting any user-supplied headicons unless `--force` is passed).
-3. Assigns `faction` (`foundation`, `manus`, `apeiron`, `zeno`, `civilian`) to all speakers
-   for vector Faction Fallback Badges in `SpeakerAvatar.tsx`.
+Modes:
+  1) Remote sync (`--sync-remote`):
+     Queries `myssal/Reverse-1999-CN-Asset` (`mappings/ArcanistMap.json`,
+     `mappings/StorySpriteMap.json`, `mappings/GeneralMap.json`, `singlebg/headicon_small`,
+     `singlebg/headicon_monster`), maps speakers in `wiki-data/speakers.json`,
+     downloads real official PNG headicons, converts them to 128x128 WebP in
+     `public/assets/headicons/<id>.webp`, and writes `scripts/speaker_avatar_manifest.json`.
+  2) Fast offline sync (default, used by `parse_compendium.py`):
+     Reads `scripts/speaker_avatar_manifest.json` + existing `public/assets/headicons/*.webp`
+     and updates `portraitUrl` and `faction` in `wiki-data/speakers.json` in < 0.1s.
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
+import concurrent.futures
+import io
 import json
-import math
+import re
+import urllib.request
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
-# speakerId -> headicon asset ID (saved to public/assets/headicons/<asset_id>.webp)
-SPEAKER_AVATAR_MAP: dict[str, str] = {
-    # Main protagonists & Suitcase crew
-    "vertin": "300001",
-    "sonetto": "300101",
+ASSET_REPO_OWNER = "myssal"
+ASSET_REPO_NAME = "Reverse-1999-CN-Asset"
+ASSET_BRANCH = "master"
+RAW_BASE = f"https://raw.githubusercontent.com/{ASSET_REPO_OWNER}/{ASSET_REPO_NAME}/{ASSET_BRANCH}"
+API_BASE = f"https://api.github.com/repos/{ASSET_REPO_OWNER}/{ASSET_REPO_NAME}"
+
+# Verified overrides mapping compendium speakerId -> official CN-Asset headicon ID
+SPEAKER_OVERRIDES: dict[str, str] = {
+    "vertin": "300101",
+    "sonetto": "302301",
     "regulus": "302501",
     "apple": "302801",
-    "schneider": "300701",
-    "sotheby": "300601",
-    "druvis": "300501",
-    "druvis-iii": "300501",
-    "lilya": "302001",
-    "matilda": "302401",
-    "x": "303701",
-    "madam-z": "306601",
-    "z": "306601",
-
-    # Apeiron / 1.4 & 1.7 / 1.9 Main Story cast
-    "37": "310501",
-    "6": "310601",
-    "210": "310401",
-    "sophia": "310801",
-    "marcus": "311001",
-    "kakania": "311101",
-    "isolde": "311201",
-    "windsong": "311301",
-    "semmelweis": "311501",
-    "enigma": "311601",
-    "lucy": "312001",
-    "ulrich": "312101",
-
-    # Playable Arcanists
-    "jiu-niangzi": "308801",
-    "getian": "309101",
-    "yenisei": "309501",
-    "spathodea": "309701",
-    "bkornblume": "304201",
-    "shamane": "307601",
-    "kaalaa-baunaa": "307501",
-    "an-an-lee": "304601",
-    "tooth-fairy": "306101",
-    "jessica": "306501",
-    "melania": "305201",
-    "voyager": "303801",
-    "centurion": "304301",
-    "eternity": "304901",
-    "a-knight": "305101",
-    "charlie": "301301",
-    "baby-blue": "301401",
-    "dikke": "301801",
-    "balloon-party": "302201",
-    "ms-radio": "300305",
-    "door": "300306",
-    "alien-t": "300301",
-    "the-fool": "300302",
-    "leilani": "301101",
-    "eagle": "301501",
-
-    # Key NPCs & Antagonists
-    "male-investigator": "500101",
+    "druvis": "300301",
+    "druvis-iii": "300301",
+    "lilya": "300401",
+    "sotheby": "300901",
+    "x": "301001",
+    "schneider": "302901",
+    "matilda": "304101",
+    "z": "501201",
+    "madam-z": "501201",
+    "ms-radio": "302701",
+    "door": "305901",
+    "alien-t": "303401",
+    "the-fool": "301201",
+    "an-an-lee": "303901",
+    "37": "306601",
+    "6": "307901",
+    "210": "510601",
+    "sophia": "508301",
+    "arcana": "501901",
+    "forget-me-not": "300801",
+    "mr-karson": "501301",
+    "heinrich": "512301",
+    "hofmann": "512101",
+    "martha": "617301",
+    "grace": "624901",
     "female-investigator": "500101",
-    "investigator": "500101",
     "investigator-i": "500101",
-    "investigator-ii": "500101",
-    "manus-disciple": "501001",
-    "the-manus-disciple": "501001",
-    "manus-believer": "501101",
-    "the-manus-believer": "501101",
-    "newsboy": "502001",
-    "rockin-girl": "502101",
-    "arcana": "304801",
-    "constantine": "305401",
-    "forget-me-not": "304701",
+    "investigator": "500101",
+    "male-investigator": "500201",
+    "investigator-ii": "500201",
+    "manus-disciple": "410601",
+    "the-manus-disciple": "410601",
+    "manus-believer": "410401",
+    "the-manus-believer": "410401",
+    "newsboy": "616301",
+    "little-giant-tommy": "505201",
+    "pumpkin-head-jame": "505101",
+    "j": "309401",
 }
 
-# Explicit faction overrides for key cast
 SPEAKER_FACTION_OVERRIDES: dict[str, str] = {
     "vertin": "foundation",
     "sonetto": "foundation",
@@ -109,19 +92,25 @@ SPEAKER_FACTION_OVERRIDES: dict[str, str] = {
     "ulrich": "foundation",
     "semmelweis": "foundation",
     "ms-radio": "foundation",
+    "mesmer-jr": "foundation",
+    "hofmann": "foundation",
+    "door": "foundation",
     "regulus": "civilian",
     "apple": "civilian",
     "sotheby": "civilian",
     "druvis": "civilian",
     "druvis-iii": "civilian",
     "schneider": "civilian",
+    "mr-karson": "civilian",
     "37": "apeiron",
     "6": "apeiron",
     "210": "apeiron",
     "sophia": "apeiron",
     "arcana": "manus",
     "forget-me-not": "manus",
+    "heinrich": "manus",
     "sentinel": "zeno",
+    "moldir": "zeno",
 }
 
 FACTION_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
@@ -131,231 +120,222 @@ FACTION_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
     ("foundation", ("foundation", "pavlov", "investigator", "committee", "laplace", "arcane-affairs", "ms-stranger")),
 ]
 
-FACTION_DEFAULT_STYLE: dict[str, tuple[str, str, str]] = {
-    # bg_hex, trim_hex, crest_kind
-    "foundation": ("#1b2538", "#d4a853", "key"),
-    "manus": ("#2b1620", "#c75a54", "mask"),
-    "apeiron": ("#162a2c", "#6ec4db", "triangle"),
-    "zeno": ("#23261d", "#9db468", "sword"),
-    "civilian": ("#261f19", "#d4a853", "suitcase"),
+# Skip generic filler names so we don't mistakenly give random crowds unique named portraits
+GENERIC_SKIP_NORMS = {
+    "unknown", "1", "2", "3", "crowd", "guest", "guests", "allguests", "reporter",
+    "guard", "guards", "soldier", "soldiers", "man", "woman", "boy", "girl", "child",
+    "children", "police", "officer", "waiter", "bartender", "staff", "citizen", "citizens",
+    "villager", "villagers", "pedestrian", "narrator", "voice", "radio", "system",
+    "游客", "路人", "人群", "群众", "侍者", "警卫", "士兵", "职员", "记者", "男人", "女人",
 }
 
 
 def classify_faction(speaker_id: str, speaker: dict[str, Any]) -> str:
     if speaker_id in SPEAKER_FACTION_OVERRIDES:
         return SPEAKER_FACTION_OVERRIDES[speaker_id]
-    hay = " ".join(
-        str(speaker.get(k) or "")
-        for k in ("name", "nameEn", "nameCn")
-    ).lower() + " " + speaker_id.lower()
+    hay = (
+        " ".join(str(speaker.get(k) or "") for k in ("name", "nameEn", "nameCn")).lower()
+        + " "
+        + speaker_id.lower()
+    )
     for faction, kws in FACTION_KEYWORDS:
         if any(kw in hay for kw in kws):
             return faction
     return "civilian"
 
 
-def _hex_to_rgb(hx: str) -> tuple[int, int, int]:
-    s = hx.lstrip("#")
-    if len(s) != 6:
-        return (212, 168, 83)
-    return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+def _norm(s: str | None) -> str:
+    txt = (s or "").replace("Ⅲ", "III").replace("Ⅱ", "II").replace("Ⅰ", "I")
+    txt = txt.replace("·", "").replace("•", "")
+    return "".join(ch for ch in txt.lower() if ch.isalnum())
 
 
-def _mix(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
-    return (
-        int(c1[0] * (1 - t) + c2[0] * t),
-        int(c1[1] * (1 - t) + c2[1] * t),
-        int(c1[2] * (1 - t) + c2[2] * t),
+def _http_get_bytes(url: str) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "re1999-story-web/phase4"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read()
+
+
+def _http_get_json(url: str) -> Any:
+    return json.loads(_http_get_bytes(url).decode("utf-8"))
+
+
+def _fetch_remote_catalog() -> tuple[dict[str, str], dict[str, str]]:
+    """Return (asset_id -> rel_png_path, norm_name -> asset_id)."""
+    repo_tree = _http_get_json(f"{API_BASE}/git/trees/{ASSET_BRANCH}")
+    singlebg_sha = next(t["sha"] for t in repo_tree["tree"] if t["path"] == "singlebg")
+    singlebg_tree = _http_get_json(f"{API_BASE}/git/trees/{singlebg_sha}")
+
+    asset_rel_paths: dict[str, str] = {}
+    for folder in ("headicon_monster", "headicon_small"):  # headicon_small overrides monster on collisions
+        node = next((t for t in singlebg_tree["tree"] if t["path"] == folder), None)
+        if not node:
+            continue
+        sub = _http_get_json(f"{API_BASE}/git/trees/{node['sha']}")
+        for blob in sub["tree"]:
+            if blob["type"] == "blob" and blob["path"].lower().endswith(".png"):
+                stem = Path(blob["path"]).stem
+                asset_rel_paths[stem] = f"singlebg/{folder}/{blob['path']}"
+
+    arcanists = _http_get_json(f"{RAW_BASE}/mappings/ArcanistMap.json")
+    sprites = _http_get_json(f"{RAW_BASE}/mappings/StorySpriteMap.json")
+    generals = _http_get_json(f"{RAW_BASE}/mappings/GeneralMap.json")
+
+    name_to_asset: dict[str, str] = {}
+
+    # Priority 1: Playable Arcanist base skin portraits
+    for row in arcanists:
+        l2d = (row.get("live2d") or [{}])[0]
+        aid = str(l2d.get("id") or f"{row['id']}01")
+        if aid not in asset_rel_paths:
+            continue
+        for cand in (row.get("nameEng"), row.get("name")):
+            nk = _norm(cand)
+            if nk and nk not in GENERIC_SKIP_NORMS:
+                name_to_asset.setdefault(nk, aid)
+
+    # Priority 2: Story Sprite portraits
+    for row in sprites:
+        spine_tail = (row.get("spine") or "").rsplit("/", 1)[-1]
+        m = re.search(r"(?:^|/|_)(\d{5,7})(?:_|$)", spine_tail)
+        if not m:
+            continue
+        aid = m.group(1)
+        if aid not in asset_rel_paths:
+            continue
+        for cand in (row.get("nameEng"), row.get("name")):
+            if not cand or cand.strip() in ("——", "-"):
+                continue
+            nk = _norm(cand)
+            if nk and len(nk) >= 2 and nk not in GENERIC_SKIP_NORMS:
+                name_to_asset.setdefault(nk, aid)
+
+    # Priority 3: General enemy/NPC sprites
+    for row in generals:
+        aid = str(row.get("id") or "")
+        if aid not in asset_rel_paths:
+            continue
+        for cand in (row.get("nameEng"), row.get("name")):
+            nk = _norm(cand)
+            if nk and len(nk) >= 2 and nk not in GENERIC_SKIP_NORMS:
+                name_to_asset.setdefault(nk, aid)
+
+    return asset_rel_paths, name_to_asset
+
+
+def _download_and_convert_webp(asset_id: str, rel_png_path: str, out_path: Path) -> tuple[str, bool, str]:
+    try:
+        raw = _http_get_bytes(f"{RAW_BASE}/{rel_png_path}")
+        im = Image.open(io.BytesIO(raw)).convert("RGBA")
+        if im.size != (128, 128):
+            im = im.resize((128, 128), Image.Resampling.LANCZOS)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        im.save(out_path, format="WEBP", quality=86, method=6)
+        return asset_id, True, ""
+    except Exception as exc:
+        return asset_id, False, str(exc)
+
+
+def sync_remote_assets(
+    wiki_dir: Path,
+    public_dir: Path,
+    manifest_path: Path,
+    force: bool = False,
+) -> dict[str, str]:
+    speakers_path = wiki_dir / "speakers.json"
+    speakers: dict[str, dict[str, Any]] = json.loads(speakers_path.read_text(encoding="utf-8"))
+    headicon_dir = public_dir / "assets" / "headicons"
+    headicon_dir.mkdir(parents=True, exist_ok=True)
+
+    print(f"[assets] Fetching catalog from {ASSET_REPO_OWNER}/{ASSET_REPO_NAME}...")
+    asset_rel_paths, name_to_asset = _fetch_remote_catalog()
+    print(f"[assets] Catalog ready: {len(asset_rel_paths)} PNGs, {len(name_to_asset)} normalized character names.")
+
+    manifest: dict[str, str] = {}
+    for sid, spk in speakers.items():
+        aid = SPEAKER_OVERRIDES.get(sid)
+        if aid and aid in asset_rel_paths:
+            manifest[sid] = aid
+            continue
+        if _norm(sid) in GENERIC_SKIP_NORMS:
+            continue
+        for cand in (spk.get("nameEn"), spk.get("nameCn"), spk.get("name"), sid):
+            nk = _norm(cand)
+            if nk in name_to_asset:
+                manifest[sid] = name_to_asset[nk]
+                break
+
+    needed_assets = sorted(set(manifest.values()))
+    # Remove unused legacy placeholder files cleanly so headicons dir only contains mapped real assets
+    for existing in headicon_dir.glob("*.webp"):
+        if existing.stem not in set(needed_assets):
+            existing.unlink()
+
+    to_fetch = [
+        aid for aid in needed_assets
+        if force or not (headicon_dir / f"{aid}.webp").exists()
+    ]
+    print(f"[assets] Matched {len(manifest)} speakers -> {len(needed_assets)} unique assets (downloading {len(to_fetch)})...")
+
+    failures: list[tuple[str, str]] = []
+    if to_fetch:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+            futs = [
+                pool.submit(_download_and_convert_webp, aid, asset_rel_paths[aid], headicon_dir / f"{aid}.webp")
+                for aid in to_fetch
+            ]
+            for fut in concurrent.futures.as_completed(futs):
+                aid, ok, err = fut.result()
+                if not ok:
+                    failures.append((aid, err))
+
+    if failures:
+        print(f"[assets] Warning: {len(failures)} downloads failed: {failures[:5]}")
+
+    # Keep only verified present files in manifest
+    verified_manifest = {
+        sid: aid for sid, aid in sorted(manifest.items())
+        if (headicon_dir / f"{aid}.webp").exists()
+    }
+    manifest_path.write_text(
+        json.dumps(verified_manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
     )
-
-
-def _get_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    for path in (
-        "C:/Windows/Fonts/georgiab.ttf",
-        "C:/Windows/Fonts/timesbd.ttf",
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
-    ):
-        if Path(path).exists():
-            try:
-                return ImageFont.truetype(path, size=size)
-            except OSError:
-                pass
-    return ImageFont.load_default()
-
-
-def _monogram(name: str) -> str:
-    clean = name.replace('"', "").replace("'", "").strip()
-    if clean.isdigit():
-        return clean[:3]
-    parts = [p for p in clean.split() if p]
-    if len(parts) >= 2 and parts[0].lower() not in ("the", "mr.", "ms.", "madam"):
-        return (parts[0][0] + parts[1][0]).upper()
-    if len(parts) >= 2:
-        return (parts[-1][0] + (parts[-1][1] if len(parts[-1]) > 1 else "")).upper()
-    return clean[:2].upper() or "?"
-
-
-def _draw_crest(draw: ImageDraw.ImageDraw, cx: int, cy: int, r: int, crest: str, color: tuple[int, int, int, int]) -> None:
-    if crest == "key":
-        # St. Pavlov astrolabe key & shield outline
-        draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=color, width=5)
-        draw.ellipse((cx - r // 3, cy - r + 14, cx + r // 3, cy - r // 3), outline=color, width=5)
-        draw.line((cx, cy - r // 3, cx, cy + r - 12), fill=color, width=6)
-        draw.line((cx, cy + r - 24, cx + r // 3, cy + r - 24), fill=color, width=5)
-    elif crest == "mask":
-        # Manus symmetric diamond + crescent arc
-        pts = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
-        draw.polygon(pts, outline=color, width=5)
-        draw.arc((cx - r // 2, cy - r // 2, cx + r // 2, cy + r // 2), 20, 160, fill=color, width=5)
-    elif crest == "triangle":
-        # Apeiron geometric sacred triangle & inscribed circle
-        pts = [
-            (cx, cy - r),
-            (cx + int(r * 0.866), cy + r // 2),
-            (cx - int(r * 0.866), cy + r // 2),
-        ]
-        draw.polygon(pts, outline=color, width=5)
-        draw.ellipse((cx - r // 3, cy - r // 3 + 4, cx + r // 3, cy + r // 3 + 4), outline=color, width=4)
-    elif crest == "sword":
-        # Zeno chevron + vertical blade
-        draw.line((cx, cy - r, cx, cy + r), fill=color, width=6)
-        draw.line((cx - r // 2, cy + r // 3, cx + r // 2, cy + r // 3), fill=color, width=5)
-        draw.line((cx - r + 10, cy - 10, cx, cy - r + 16, cx + r - 10, cy - 10), fill=color, width=5)
-    else:
-        # Timekeeper Suitcase silhouette + top handle
-        w = int(r * 0.95)
-        h = int(r * 0.68)
-        draw.rounded_rectangle((cx - w, cy - h + 8, cx + w, cy + h + 8), radius=12, outline=color, width=5)
-        draw.arc((cx - w // 2, cy - h - 16, cx + w // 2, cy - h + 22), 180, 360, fill=color, width=5)
-
-
-def render_archival_portrait(
-    asset_id: str,
-    display_name: str,
-    speaker_color: str,
-    faction: str,
-    out_path: Path,
-) -> None:
-    """Render a crisp 128x128 Art-Deco archival portrait medallion in WebP format."""
-    S = 256  # supersample 2x then LANCZOS downsample to 128x128
-    cx = cy = S // 2
-
-    bg_hex, trim_hex, crest = FACTION_DEFAULT_STYLE.get(faction, FACTION_DEFAULT_STYLE["civilian"])
-    accent = _hex_to_rgb(speaker_color)
-    base_bg = _mix(_hex_to_rgb(bg_hex), accent, 0.28)
-    dark_edge = _mix(base_bg, (14, 13, 12), 0.65)
-    trim = _mix(_hex_to_rgb(trim_hex), accent, 0.35)
-
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-
-    # Radial stepped background disc
-    steps = 18
-    for i in range(steps, 0, -1):
-        t = i / steps
-        rad = int((S // 2 - 4) * t)
-        col = _mix(base_bg, dark_edge, t * 0.8) + (255,)
-        draw.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=col)
-
-    # Art-deco concentric rings + compass ticks
-    outer_r = S // 2 - 10
-    inner_r = S // 2 - 24
-    ring_col = trim + (235,)
-    faint_col = trim + (85,)
-    draw.ellipse((cx - outer_r, cy - outer_r, cx + outer_r, cy + outer_r), outline=ring_col, width=5)
-    draw.ellipse((cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r), outline=faint_col, width=3)
-
-    hval = int(hashlib.md5(asset_id.encode("utf-8")).hexdigest()[:4], 16)
-    for deg_idx in range(12):
-        ang = math.radians(deg_idx * 30 + (hval % 15))
-        r1 = inner_r + 2
-        r2 = outer_r - 3
-        draw.line(
-            (cx + int(r1 * math.cos(ang)), cy + int(r1 * math.sin(ang)),
-             cx + int(r2 * math.cos(ang)), cy + int(r2 * math.sin(ang))),
-            fill=trim + (170,),
-            width=3,
-        )
-
-    # Subtle background faction crest watermark
-    _draw_crest(draw, cx, cy, 56, crest, trim + (70,))
-
-    # Bold centered Art-Deco monogram in warm cream/gold
-    mono = _monogram(display_name)
-    font_size = 78 if len(mono) <= 2 else 62
-    font = _get_font(font_size)
-    bbox = draw.textbbox((0, 0), mono, font=font)
-    tw = bbox[2] - bbox[0]
-    th = bbox[3] - bbox[1]
-    tx = cx - tw // 2 - bbox[0]
-    ty = cy - th // 2 - bbox[1] - 6
-    draw.text((tx + 2, ty + 3), mono, font=font, fill=(10, 9, 8, 190))
-    draw.text((tx, ty), mono, font=font, fill=(247, 239, 224, 248))
-
-    # Compact bottom ID plate pill
-    badge_font = _get_font(20)
-    code_txt = asset_id[-4:] if len(asset_id) >= 4 else asset_id
-    bb2 = draw.textbbox((0, 0), code_txt, font=badge_font)
-    bw = bb2[2] - bb2[0] + 22
-    draw.rounded_rectangle(
-        (cx - bw // 2, S - 52, cx + bw // 2, S - 26),
-        radius=10,
-        fill=dark_edge + (220,),
-        outline=trim + (200,),
-        width=2,
-    )
-    draw.text(
-        (cx - (bb2[2] - bb2[0]) // 2 - bb2[0], S - 50 - bb2[1] + 5),
-        code_txt,
-        font=badge_font,
-        fill=trim + (255,),
-    )
-
-    out_128 = img.resize((128, 128), Image.Resampling.LANCZOS)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_128.save(out_path, format="WEBP", quality=88, method=6)
+    return verified_manifest
 
 
 def build_speaker_assets(
     wiki_dir: Path,
     public_dir: Path,
+    sync_remote: bool = False,
     force_icons: bool = False,
 ) -> tuple[int, int]:
+    manifest_path = Path(__file__).resolve().parent / "speaker_avatar_manifest.json"
+    if sync_remote:
+        manifest = sync_remote_assets(wiki_dir, public_dir, manifest_path, force=force_icons)
+    elif manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    else:
+        manifest = SPEAKER_OVERRIDES
+
     speakers_path = wiki_dir / "speakers.json"
     if not speakers_path.exists():
         raise FileNotFoundError(f"Missing {speakers_path}")
 
     speakers: dict[str, dict[str, Any]] = json.loads(speakers_path.read_text(encoding="utf-8"))
     headicon_dir = public_dir / "assets" / "headicons"
-    headicon_dir.mkdir(parents=True, exist_ok=True)
-
-    # Default representative metadata for standalone asset IDs like "300306" ("Door") even if absent from speaker keys
-    representative_meta: dict[str, tuple[str, str, str]] = {
-        "300306": ("Door", "#c8b99c", "foundation"),
-    }
 
     mapped_count = 0
+    unique_used: set[str] = set()
     for sid, spk in speakers.items():
-        faction = classify_faction(sid, spk)
-        spk["faction"] = faction
-        asset_id = SPEAKER_AVATAR_MAP.get(sid)
-        if asset_id:
-            spk["portraitUrl"] = f"/assets/headicons/{asset_id}.webp"
+        spk["faction"] = classify_faction(sid, spk)
+        aid = manifest.get(sid) or SPEAKER_OVERRIDES.get(sid)
+        if aid and (headicon_dir / f"{aid}.webp").exists():
+            spk["portraitUrl"] = f"/assets/headicons/{aid}.webp"
             mapped_count += 1
-            representative_meta.setdefault(
-                asset_id,
-                (spk.get("nameEn") or spk.get("name") or sid, spk.get("color") or "#d4a853", faction),
-            )
+            unique_used.add(aid)
         else:
             spk["portraitUrl"] = None
-
-    created_files = 0
-    for asset_id, (disp_name, col, fac) in sorted(representative_meta.items()):
-        out_webp = headicon_dir / f"{asset_id}.webp"
-        if force_icons or not out_webp.exists():
-            render_archival_portrait(asset_id, disp_name, col, fac, out_webp)
-            created_files += 1
 
     speakers_path.write_text(
         json.dumps(speakers, ensure_ascii=False, separators=(",", ":")),
@@ -363,20 +343,26 @@ def build_speaker_assets(
     )
     print(
         f"[assets] Updated {len(speakers)} speakers in {speakers_path} "
-        f"(mapped portraits: {mapped_count}, unique headicons: {len(representative_meta)}, newly written: {created_files})"
+        f"(mapped portraits: {mapped_count}, unique official headicons: {len(unique_used)})"
     )
-    return mapped_count, len(representative_meta)
+    return mapped_count, len(unique_used)
 
 
 def main() -> int:
     cwd = Path.cwd()
     root = cwd if (cwd / "wiki-data").exists() else Path(__file__).resolve().parents[1]
-    ap = argparse.ArgumentParser(description="Build speaker avatar WebP assets & faction metadata")
+    ap = argparse.ArgumentParser(description="Map and sync Reverse: 1999 official headicons & factions")
     ap.add_argument("--dir", default=str(root / "wiki-data"), help="Path to wiki-data")
     ap.add_argument("--public-dir", default=str(root / "public"), help="Path to public directory")
-    ap.add_argument("--force", action="store_true", help="Regenerate all headicon WebP files")
+    ap.add_argument("--sync-remote", action="store_true", help="Fetch real official PNG headicons from Reverse-1999-CN-Asset")
+    ap.add_argument("--force", action="store_true", help="Re-download existing WebP files")
     args = ap.parse_args()
-    build_speaker_assets(Path(args.dir), Path(args.public_dir), force_icons=args.force)
+    build_speaker_assets(
+        Path(args.dir),
+        Path(args.public_dir),
+        sync_remote=args.sync_remote,
+        force_icons=args.force,
+    )
     return 0
 
 
