@@ -29,3 +29,7 @@ pnpm-debug.log*
 # Generated static JSON dataset (uploaded to R2 bucket re1999-wiki-data)
 wiki-data/
 data/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
